@@ -1,0 +1,1035 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SkillForge · Recommendation Lab</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><rect width='64' height='64' rx='16' fill='%2343e0a8'/><path d='M20 40c12 8 26 2 24-9-2-10-18-8-20-15-2-8 12-12 22-5' fill='none' stroke='%230b1020' stroke-width='6' stroke-linecap='round'/></svg>">
+  <style>
+    :root {
+      --bg: #080d1a;
+      --bg-soft: #0d1426;
+      --panel: rgba(17, 26, 46, 0.86);
+      --panel-2: rgba(22, 32, 56, 0.9);
+      --line: rgba(148, 163, 184, 0.15);
+      --line-strong: rgba(148, 163, 184, 0.28);
+      --text: #ecf2ff;
+      --muted: #8e9bb8;
+      --muted-2: #64718f;
+      --mint: #43e0a8;
+      --mint-soft: rgba(67, 224, 168, 0.13);
+      --indigo: #7c8cff;
+      --indigo-soft: rgba(124, 140, 255, 0.14);
+      --amber: #ffbd5a;
+      --rose: #ff718f;
+      --sky: #4fc3f7;
+      --violet: #b58cff;
+      --orange: #ff9166;
+      --radius: 18px;
+      --shadow: 0 18px 50px rgba(0, 0, 0, 0.32);
+      --font: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font);
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+    }
+    .bg-orb { position: fixed; border-radius: 50%; filter: blur(90px); pointer-events: none; z-index: 0; opacity: 0.32; }
+    .orb-one { width: 520px; height: 520px; background: #1b3b7a; top: -220px; left: -140px; }
+    .orb-two { width: 460px; height: 460px; background: #0e5c4a; bottom: -220px; right: -140px; opacity: 0.24; }
+    .hidden { display: none !important; }
+    button, input, select { font: inherit; color: inherit; }
+    button { cursor: pointer; }
+    a { color: var(--mint); }
+    .topbar {
+      position: sticky; top: 0; z-index: 20;
+      display: flex; align-items: center; justify-content: space-between; gap: 18px;
+      padding: 14px clamp(18px, 4vw, 48px);
+      background: rgba(8, 13, 26, 0.82);
+      border-bottom: 1px solid var(--line);
+      backdrop-filter: blur(18px);
+    }
+    .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .brand-mark {
+      width: 38px; height: 38px; border-radius: 12px; flex: 0 0 auto;
+      background: linear-gradient(135deg, #43e0a8 0%, #35b8d8 55%, #7c8cff 100%);
+      display: grid; place-items: center; color: #07111e; font-weight: 900; font-size: 20px;
+      box-shadow: 0 8px 24px rgba(67, 224, 168, 0.28);
+    }
+    .brand-text { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .brand-name { font-size: 17px; font-weight: 800; letter-spacing: -0.02em; }
+    .brand-pill { font-size: 10.5px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--mint); background: var(--mint-soft); border: 1px solid rgba(67, 224, 168, 0.25); padding: 3px 9px; border-radius: 999px; }
+    .topbar-right { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: flex-end; }
+    .key-field { display: flex; align-items: center; gap: 8px; background: var(--bg-soft); border: 1px solid var(--line); border-radius: 12px; padding: 5px 6px 5px 12px; }
+    .key-field label { color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase; }
+    .key-field input { width: 128px; background: transparent; border: 0; outline: none; color: var(--text); font-size: 12.5px; padding: 5px 2px; }
+    .key-toggle { background: rgba(148, 163, 184, 0.12); border: 1px solid var(--line); color: var(--muted); border-radius: 8px; padding: 4px 8px; font-size: 11px; font-weight: 600; }
+    .key-toggle:hover { color: var(--text); border-color: var(--line-strong); }
+    .status-pill { display: inline-flex; align-items: center; gap: 8px; padding: 7px 12px; border-radius: 999px; background: var(--bg-soft); border: 1px solid var(--line); font-size: 12px; color: var(--muted); white-space: nowrap; }
+    .status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 0 4px rgba(255, 189, 90, 0.13); }
+    .status-pill.ok .status-dot { background: var(--mint); box-shadow: 0 0 0 4px rgba(67, 224, 168, 0.14); }
+    .status-pill.bad .status-dot { background: var(--rose); box-shadow: 0 0 0 4px rgba(255, 113, 143, 0.14); }
+    .container { position: relative; z-index: 1; width: min(1360px, calc(100% - 36px)); margin: 0 auto; padding: 28px 0 42px; }
+    .hero { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(280px, 0.8fr); gap: 26px; align-items: end; margin-bottom: 22px; }
+    .eyebrow { margin: 0 0 10px; color: var(--mint); font-size: 11px; font-weight: 800; letter-spacing: 0.16em; text-transform: uppercase; }
+    h1 { margin: 0; font-size: clamp(30px, 4vw, 48px); line-height: 1.06; letter-spacing: -0.035em; font-weight: 850; }
+    h1 span { background: linear-gradient(95deg, #43e0a8 5%, #6bd6ff 55%, #9d9bff 100%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+    .hero-sub { margin: 14px 0 0; max-width: 690px; color: var(--muted); font-size: 14.5px; line-height: 1.65; }
+    .hero-tags { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; padding-bottom: 5px; }
+    .hero-tag { display: inline-flex; align-items: center; gap: 7px; padding: 8px 12px; border-radius: 999px; background: rgba(17, 26, 46, 0.7); border: 1px solid var(--line); color: #c5d0e6; font-size: 12px; font-weight: 600; white-space: nowrap; }
+    .hero-tag i { width: 6px; height: 6px; border-radius: 50%; background: var(--mint); display: inline-block; }
+    .hero-tag:nth-child(2) i { background: var(--indigo); }
+    .hero-tag:nth-child(3) i { background: var(--amber); }
+    .hero-tag:nth-child(4) i { background: var(--sky); }
+    .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin-bottom: 18px; }
+    .kpi-card { background: linear-gradient(160deg, rgba(20, 31, 55, 0.92), rgba(13, 20, 38, 0.9)); border: 1px solid var(--line); border-radius: 16px; padding: 16px 18px; box-shadow: 0 10px 30px rgba(0,0,0,0.16); position: relative; overflow: hidden; }
+    .kpi-card::after { content: ""; position: absolute; inset: 0 0 auto 0; height: 2px; background: linear-gradient(90deg, transparent, rgba(67, 224, 168, 0.55), transparent); opacity: 0.75; }
+    .kpi-card:nth-child(2)::after { background: linear-gradient(90deg, transparent, rgba(124, 140, 255, 0.6), transparent); }
+    .kpi-card:nth-child(3)::after { background: linear-gradient(90deg, transparent, rgba(255, 189, 90, 0.6), transparent); }
+    .kpi-card:nth-child(4)::after { background: linear-gradient(90deg, transparent, rgba(79, 195, 247, 0.6), transparent); }
+    .kpi-label { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--muted); font-size: 11.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+    .kpi-icon { width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; background: var(--mint-soft); color: var(--mint); font-size: 13px; }
+    .kpi-card:nth-child(2) .kpi-icon { background: var(--indigo-soft); color: var(--indigo); }
+    .kpi-card:nth-child(3) .kpi-icon { background: rgba(255, 189, 90, 0.13); color: var(--amber); }
+    .kpi-card:nth-child(4) .kpi-icon { background: rgba(79, 195, 247, 0.13); color: var(--sky); }
+    .kpi-value { font-size: 28px; font-weight: 820; letter-spacing: -0.03em; margin-top: 6px; line-height: 1.1; }
+    .kpi-sub { color: var(--muted-2); font-size: 11.5px; margin-top: 5px; }
+    .main-grid { display: grid; grid-template-columns: minmax(0, 1.62fr) minmax(330px, 0.88fr); gap: 18px; align-items: start; }
+    .side-stack { display: grid; gap: 18px; min-width: 0; }
+    .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); backdrop-filter: blur(12px); overflow: hidden; min-width: 0; }
+    .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 18px 20px 0; flex-wrap: wrap; }
+    .panel-title { margin: 0; font-size: 16px; font-weight: 800; letter-spacing: -0.015em; display: flex; align-items: center; gap: 9px; }
+    .panel-kicker { color: var(--muted-2); font-size: 11px; font-weight: 700; letter-spacing: 0.09em; text-transform: uppercase; margin: 3px 0 0; }
+    .panel-body { padding: 16px 20px 20px; }
+    .title-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--mint); box-shadow: 0 0 0 4px var(--mint-soft); }
+    .control-row { display: flex; align-items: end; gap: 12px; flex-wrap: wrap; }
+    .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+    .field > span { color: var(--muted); font-size: 11px; font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase; }
+    .field select, .field input[type="text"] { background: var(--bg-soft); border: 1px solid var(--line); border-radius: 11px; padding: 10px 12px; outline: none; color: var(--text); min-height: 42px; }
+    .field select:focus, .field input:focus { border-color: rgba(67, 224, 168, 0.55); box-shadow: 0 0 0 3px rgba(67, 224, 168, 0.1); }
+    .field.grow { flex: 1 1 240px; }
+    .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; border-radius: 11px; border: 1px solid var(--line); background: rgba(148, 163, 184, 0.08); color: var(--text); font-weight: 700; font-size: 13px; padding: 10px 15px; min-height: 42px; transition: transform 0.15s ease, border-color 0.15s ease, background 0.15s ease; }
+    .btn:hover { border-color: var(--line-strong); background: rgba(148, 163, 184, 0.13); }
+    .btn:active { transform: translateY(1px); }
+    .btn.primary { background: linear-gradient(135deg, #43e0a8, #4bc8e8); color: #06131f; border-color: transparent; box-shadow: 0 8px 24px rgba(67, 224, 168, 0.22); }
+    .btn.primary:hover { filter: brightness(1.06); background: linear-gradient(135deg, #43e0a8, #4bc8e8); }
+    .btn.small { min-height: 34px; padding: 6px 11px; font-size: 12px; border-radius: 9px; }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .checkbox-line { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12px; min-height: 42px; cursor: pointer; user-select: none; }
+    .checkbox-line input { accent-color: var(--mint); width: 15px; height: 15px; }
+    .cold-panel { margin-top: 14px; padding: 14px; border-radius: 13px; border: 1px dashed rgba(124, 140, 255, 0.4); background: rgba(124, 140, 255, 0.06); }
+    .cold-panel-title { font-size: 12.5px; font-weight: 700; color: #c8d3ff; margin: 0 0 3px; }
+    .cold-panel-help { color: var(--muted); font-size: 12px; margin: 0 0 10px; }
+    .chip-row { display: flex; flex-wrap: wrap; gap: 7px; }
+    .skill-chip { border: 1px solid var(--line); background: rgba(148, 163, 184, 0.07); color: #c7d2e8; border-radius: 999px; padding: 6px 11px; font-size: 12px; font-weight: 600; line-height: 1.2; }
+    .skill-chip:hover { border-color: var(--line-strong); color: var(--text); }
+    .skill-chip.selected { background: var(--mint-soft); border-color: rgba(67, 224, 168, 0.55); color: var(--mint); }
+    .cold-controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; margin-top: 12px; }
+    .meta-row { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; margin-top: 15px; }
+    .chip { display: inline-flex; align-items: center; gap: 6px; border-radius: 999px; padding: 4px 10px; font-size: 11.5px; font-weight: 700; background: rgba(148, 163, 184, 0.1); color: #c4cfe4; border: 1px solid var(--line); white-space: nowrap; }
+    .chip.mint { background: var(--mint-soft); color: var(--mint); border-color: rgba(67, 224, 168, 0.25); }
+    .chip.indigo { background: var(--indigo-soft); color: #aeb8ff; border-color: rgba(124, 140, 255, 0.28); }
+    .chip.amber { background: rgba(255, 189, 90, 0.12); color: var(--amber); border-color: rgba(255, 189, 90, 0.26); }
+    .chip.sky { background: rgba(79, 195, 247, 0.12); color: #83d8fb; border-color: rgba(79, 195, 247, 0.25); }
+    .chip.rose { background: rgba(255, 113, 143, 0.12); color: #ff9aaf; border-color: rgba(255, 113, 143, 0.25); }
+    .rec-list { display: grid; gap: 12px; margin-top: 16px; }
+    .rec-card { position: relative; border: 1px solid var(--line); border-radius: 15px; background: linear-gradient(155deg, rgba(23, 34, 60, 0.92), rgba(14, 22, 41, 0.92)); padding: 15px 16px 13px; transition: border-color 0.2s ease, transform 0.2s ease; }
+    .rec-card:hover { border-color: rgba(67, 224, 168, 0.3); transform: translateY(-1px); }
+    .rec-card.top { border-color: rgba(67, 224, 168, 0.32); background: linear-gradient(155deg, rgba(26, 44, 65, 0.96), rgba(14, 24, 43, 0.94)); }
+    .rec-head { display: flex; align-items: flex-start; gap: 12px; }
+    .rec-rank { width: 34px; height: 34px; border-radius: 11px; flex: 0 0 auto; display: grid; place-items: center; font-weight: 850; font-size: 13px; color: var(--mint); background: var(--mint-soft); border: 1px solid rgba(67, 224, 168, 0.24); }
+    .rec-title-wrap { flex: 1; min-width: 0; }
+    .rec-title { margin: 0; font-size: 15.5px; line-height: 1.3; font-weight: 800; letter-spacing: -0.01em; }
+    .rec-sub { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; color: var(--muted); font-size: 12px; margin-top: 5px; }
+    .rec-sub .dot { width: 3px; height: 3px; border-radius: 50%; background: var(--muted-2); display: inline-block; }
+    .score-box { flex: 0 0 auto; text-align: right; min-width: 76px; }
+    .score-value { font-size: 21px; font-weight: 850; color: var(--mint); letter-spacing: -0.03em; line-height: 1.05; }
+    .score-label { color: var(--muted-2); font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; }
+    .score-track { height: 4px; border-radius: 99px; background: rgba(148, 163, 184, 0.16); overflow: hidden; margin-top: 6px; width: 76px; margin-left: auto; }
+    .score-track div { height: 100%; border-radius: 99px; background: linear-gradient(90deg, #43e0a8, #4fc3f7); }
+    .rec-reasons { margin: 11px 0 0; padding: 0; list-style: none; display: flex; flex-wrap: wrap; gap: 6px; }
+    .rec-reasons li { color: #c9d5eb; font-size: 12px; background: rgba(148, 163, 184, 0.08); border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; }
+    .rec-reasons li::before { content: "✦"; color: var(--mint); margin-right: 5px; font-size: 10px; }
+    .rec-details { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; margin-top: 12px; }
+    .detail-box { background: rgba(6, 11, 22, 0.35); border: 1px solid rgba(148, 163, 184, 0.1); border-radius: 11px; padding: 10px 11px; min-width: 0; }
+    .detail-title { color: var(--muted-2); font-size: 10px; font-weight: 800; letter-spacing: 0.09em; text-transform: uppercase; margin-bottom: 7px; }
+    .comp-list { display: grid; gap: 5px; }
+    .comp-row { display: grid; grid-template-columns: 92px minmax(0, 1fr) 30px; align-items: center; gap: 7px; font-size: 11px; color: var(--muted); }
+    .comp-row b { color: #c8d3e8; text-align: right; font-weight: 600; font-size: 10.5px; }
+    .comp-track { height: 4px; background: rgba(148, 163, 184, 0.14); border-radius: 99px; overflow: hidden; }
+    .comp-track div { height: 100%; background: var(--indigo); border-radius: 99px; }
+    .comp-row:nth-child(2) .comp-track div { background: #6a7ef5; }
+    .comp-row:nth-child(3) .comp-track div { background: #43e0a8; }
+    .comp-row:nth-child(4) .comp-track div { background: #4fc3f7; }
+    .comp-row:nth-child(5) .comp-track div { background: #ffbd5a; }
+    .source-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+    .source-chip { font-size: 10.5px; color: #aeb9d0; background: rgba(148, 163, 184, 0.09); border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; }
+    .matched-line { color: #c8d3e8; font-size: 12px; margin: 0 0 8px; }
+    .fb-row { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 12px; padding-top: 11px; border-top: 1px solid rgba(148, 163, 184, 0.11); align-items: center; }
+    .fb-label { color: var(--muted-2); font-size: 10.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.07em; margin-right: 2px; }
+    .fb-btn { display: inline-flex; align-items: center; gap: 5px; background: rgba(148, 163, 184, 0.08); border: 1px solid var(--line); color: #c4cfe4; border-radius: 8px; padding: 5px 9px; font-size: 11.5px; font-weight: 600; transition: all 0.15s ease; }
+    .fb-btn:hover { color: var(--text); border-color: var(--line-strong); background: rgba(148, 163, 184, 0.14); }
+    .fb-btn.like:hover { border-color: rgba(67, 224, 168, 0.5); color: var(--mint); }
+    .fb-btn.dislike:hover { border-color: rgba(255, 113, 143, 0.5); color: var(--rose); }
+    .fb-btn.enroll:hover { border-color: rgba(124, 140, 255, 0.55); color: #aeb8ff; }
+    .fb-btn.rate:hover { border-color: rgba(255, 189, 90, 0.55); color: var(--amber); }
+    .fb-btn.sent { border-color: rgba(67, 224, 168, 0.55); color: var(--mint); }
+    .empty-state { text-align: center; padding: 34px 16px; color: var(--muted); border: 1px dashed var(--line-strong); border-radius: 14px; margin-top: 16px; }
+    .empty-state strong { display: block; color: var(--text); margin-bottom: 4px; font-size: 14px; }
+    .skeleton { height: 138px; border-radius: 15px; background: linear-gradient(100deg, rgba(148,163,184,0.06) 20%, rgba(148,163,184,0.13) 40%, rgba(148,163,184,0.06) 60%); background-size: 220% 100%; animation: shimmer 1.35s linear infinite; }
+    @keyframes shimmer { to { background-position: -220% 0; } }
+    .profile-card { display: flex; gap: 12px; align-items: center; }
+    .avatar { width: 46px; height: 46px; border-radius: 14px; flex: 0 0 auto; display: grid; place-items: center; font-weight: 850; font-size: 15px; color: #07111e; background: linear-gradient(135deg, #43e0a8, #7c8cff); }
+    .profile-name { margin: 0; font-size: 16px; font-weight: 800; line-height: 1.2; }
+    .profile-role { color: var(--muted); font-size: 12px; margin-top: 3px; }
+    .mini-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 14px; }
+    .mini-stat { background: rgba(6, 11, 22, 0.35); border: 1px solid rgba(148, 163, 184, 0.1); border-radius: 10px; padding: 9px 10px; }
+    .mini-stat b { display: block; font-size: 16px; font-weight: 800; line-height: 1.2; }
+    .mini-stat span { color: var(--muted-2); font-size: 10px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+    .section-label { color: var(--muted-2); font-size: 10.5px; font-weight: 800; letter-spacing: 0.09em; text-transform: uppercase; margin: 15px 0 8px; }
+    .skill-list { display: grid; gap: 9px; }
+    .skill-item { display: grid; gap: 4px; }
+    .skill-item-head { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; color: #cdd7ea; }
+    .skill-item-head span:last-child { color: var(--muted); }
+    .skill-track { height: 5px; background: rgba(148, 163, 184, 0.14); border-radius: 99px; overflow: hidden; }
+    .skill-track div { height: 100%; border-radius: 99px; background: linear-gradient(90deg, var(--mint), #4fc3f7); }
+    .profile-note { color: var(--muted); font-size: 12px; margin: 11px 0 0; line-height: 1.6; }
+    .graph-wrap { margin-top: 4px; }
+    .graph-svg { width: 100%; height: auto; display: block; overflow: visible; }
+    .graph-node { cursor: pointer; }
+    .graph-node circle { transition: stroke-width 0.15s ease, filter 0.15s ease; }
+    .graph-node:hover circle { stroke-width: 3; filter: brightness(1.15); }
+    .graph-node.active circle { stroke: #ffffff; stroke-width: 3; }
+    .graph-legend { display: flex; flex-wrap: wrap; gap: 8px 12px; margin-top: 4px; }
+    .legend-item { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 10.5px; }
+    .legend-dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+    .path-box { margin-top: 12px; padding: 11px 12px; border-radius: 11px; background: rgba(6, 11, 22, 0.35); border: 1px solid rgba(148, 163, 184, 0.1); }
+    .path-title { color: var(--muted-2); font-size: 10px; font-weight: 800; letter-spacing: 0.09em; text-transform: uppercase; margin-bottom: 7px; }
+    .path-chain { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+    .path-step { font-size: 11.5px; padding: 4px 8px; border-radius: 8px; background: rgba(67, 224, 168, 0.1); border: 1px solid rgba(67, 224, 168, 0.22); color: #b6f3dc; }
+    .path-step.target { background: var(--mint); border-color: var(--mint); color: #06131f; font-weight: 800; }
+    .path-arrow { color: var(--muted-2); font-size: 11px; }
+    .path-related { color: var(--muted); font-size: 11.5px; margin-top: 8px; line-height: 1.55; }
+    .bottom-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; margin-top: 18px; }
+    .exp-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 11px; }
+    .exp-card { border: 1px solid var(--line); border-radius: 13px; padding: 12px; background: rgba(6, 11, 22, 0.3); position: relative; }
+    .exp-card.leader { border-color: rgba(67, 224, 168, 0.34); }
+    .exp-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .exp-name { font-weight: 800; font-size: 13.5px; text-transform: capitalize; }
+    .exp-crown { font-size: 10px; font-weight: 800; color: var(--mint); background: var(--mint-soft); border-radius: 999px; padding: 2px 7px; letter-spacing: 0.04em; }
+    .exp-rate { font-size: 24px; font-weight: 850; letter-spacing: -0.03em; margin-top: 7px; }
+    .exp-track { height: 5px; border-radius: 99px; background: rgba(148, 163, 184, 0.14); overflow: hidden; margin: 7px 0 8px; }
+    .exp-track div { height: 100%; border-radius: 99px; background: linear-gradient(90deg, #7c8cff, #43e0a8); }
+    .exp-meta { color: var(--muted); font-size: 11.5px; }
+    .table-wrap { overflow-x: auto; margin-top: 12px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th { text-align: left; color: var(--muted-2); font-size: 10px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; padding: 0 8px 8px 0; border-bottom: 1px solid var(--line); }
+    td { padding: 9px 8px 9px 0; border-bottom: 1px solid rgba(148, 163, 184, 0.09); color: #cbd5e9; vertical-align: top; }
+    tr:last-child td { border-bottom: 0; }
+    td.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; color: #a9b7d2; word-break: break-word; }
+    td.num, th.num { text-align: right; padding-right: 0; padding-left: 8px; }
+    footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; color: var(--muted-2); font-size: 11.5px; margin-top: 24px; padding-top: 14px; border-top: 1px solid var(--line); }
+    .toast { position: fixed; right: 20px; bottom: 20px; z-index: 50; max-width: min(380px, calc(100vw - 40px)); padding: 12px 15px; border-radius: 13px; background: #13203a; border: 1px solid var(--line-strong); color: var(--text); box-shadow: 0 18px 50px rgba(0,0,0,0.4); font-size: 12.5px; line-height: 1.5; opacity: 0; transform: translateY(10px); pointer-events: none; transition: opacity 0.22s ease, transform 0.22s ease; }
+    .toast.show { opacity: 1; transform: translateY(0); }
+    .toast.ok { border-color: rgba(67, 224, 168, 0.45); }
+    .toast.err { border-color: rgba(255, 113, 143, 0.5); }
+    .spinner { width: 14px; height: 14px; border: 2px solid rgba(148,163,184,0.3); border-top-color: var(--mint); border-radius: 50%; animation: spin 0.8s linear infinite; display: inline-block; vertical-align: -2px; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @media (max-width: 1080px) {
+      .main-grid { grid-template-columns: minmax(0, 1fr); }
+      .side-stack { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+      .hero { grid-template-columns: 1fr; }
+      .hero-tags { justify-content: flex-start; }
+      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 760px) {
+      .topbar { align-items: flex-start; flex-direction: column; }
+      .topbar-right { width: 100%; justify-content: space-between; }
+      .side-stack, .bottom-grid { grid-template-columns: minmax(0, 1fr); }
+      .rec-details { grid-template-columns: minmax(0, 1fr); }
+      .kpi-grid { grid-template-columns: minmax(0, 1fr); }
+      .container { width: min(100% - 24px, 1360px); padding-top: 20px; }
+      .key-field input { width: 105px; }
+      .panel-head, .panel-body { padding-left: 15px; padding-right: 15px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="bg-orb orb-one"></div>
+  <div class="bg-orb orb-two"></div>
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">S</div>
+      <div class="brand-text">
+        <span class="brand-name">SkillForge</span>
+        <span class="brand-pill">Recommendation Lab</span>
+      </div>
+    </div>
+    <div class="topbar-right">
+      <div class="key-field">
+        <label for="apiKeyInput">API key</label>
+        <input id="apiKeyInput" type="password" value="dev-api-key" autocomplete="off" spellcheck="false" aria-label="API key">
+        <button id="keyToggle" class="key-toggle" type="button">Show</button>
+      </div>
+      <div id="connStatus" class="status-pill" title="API connection status">
+        <span class="status-dot"></span><span id="connText">Connecting…</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero">
+      <div>
+        <p class="eyebrow">Day 30 Capstone · Hybrid Recommendation Engine</p>
+        <h1>Find the next skill that <span>moves you forward.</span></h1>
+        <p class="hero-sub">A full-stack recommender combining content matching, collaborative filtering, a skill knowledge graph and real-time feedback — served through a cached, authenticated REST API with request tracing and live metrics.</p>
+      </div>
+      <div class="hero-tags" aria-label="System capabilities">
+        <span class="hero-tag"><i></i>Content + Collaborative</span>
+        <span class="hero-tag"><i></i>Skill Knowledge Graph</span>
+        <span class="hero-tag"><i></i>Real-time Feedback</span>
+        <span class="hero-tag"><i></i>A/B Experimentation</span>
+      </div>
+    </section>
+
+    <section class="kpi-grid" aria-label="Performance metrics">
+      <div class="kpi-card">
+        <div class="kpi-label">API requests <span class="kpi-icon">⇅</span></div>
+        <div class="kpi-value" id="kpiRequests">—</div>
+        <div class="kpi-sub" id="kpiRequestsSub">Loading live metrics…</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">P95 latency <span class="kpi-icon">◷</span></div>
+        <div class="kpi-value" id="kpiP95">—</div>
+        <div class="kpi-sub" id="kpiP95Sub">Measured by middleware</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Cache hit rate <span class="kpi-icon">⚡</span></div>
+        <div class="kpi-value" id="kpiCache">—</div>
+        <div class="kpi-sub" id="kpiCacheSub">In-memory TTL + LRU</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Recommendations served <span class="kpi-icon">◎</span></div>
+        <div class="kpi-value" id="kpiServed">—</div>
+        <div class="kpi-sub" id="kpiServedSub">Warm + cold-start requests</div>
+      </div>
+    </section>
+
+    <section class="main-grid">
+      <div class="panel rec-panel">
+        <div class="panel-head">
+          <div>
+            <h2 class="panel-title"><span class="title-dot"></span>Recommended for you</h2>
+            <p class="panel-kicker">Ranked with hybrid recall, explanations and diversity</p>
+          </div>
+          <span id="recRefreshHint" class="chip">live</span>
+        </div>
+        <div class="panel-body">
+          <div class="control-row">
+            <label class="field grow">
+              <span>Learner</span>
+              <select id="userSelect" aria-label="Select learner"></select>
+            </label>
+            <label class="field">
+              <span>Results</span>
+              <select id="kSelect" aria-label="Number of recommendations">
+                <option value="5">Top 5</option>
+                <option value="8" selected>Top 8</option>
+                <option value="10">Top 10</option>
+              </select>
+            </label>
+            <label class="checkbox-line" title="Skip the cache for this request">
+              <input id="refreshToggle" type="checkbox"> Bypass cache
+            </label>
+            <button id="recommendBtn" class="btn primary" type="button">Recommend</button>
+          </div>
+
+          <div id="coldStartPanel" class="cold-panel hidden">
+            <p class="cold-panel-title">New visitor · cold-start onboarding</p>
+            <p class="cold-panel-help">No history needed. Pick the skills you want to learn and the engine blends profile matching, the skill graph and popular resources.</p>
+            <div id="coldSkillChips" class="chip-row" role="group" aria-label="Skills you want to learn"></div>
+            <div class="cold-controls">
+              <label class="field">
+                <span>Experience level</span>
+                <select id="coldLevel" aria-label="Experience level">
+                  <option value="beginner">Beginner</option>
+                  <option value="intermediate">Intermediate</option>
+                  <option value="advanced">Advanced</option>
+                </select>
+              </label>
+              <span class="chip indigo" id="coldSelectionHint">0 skills selected</span>
+            </div>
+          </div>
+
+          <div class="meta-row" id="recMetaRow">
+            <span class="chip" id="recVariantChip">variant —</span>
+            <span class="chip" id="recStrategyChip">strategy —</span>
+            <span class="chip" id="recColdChip">—</span>
+            <span class="chip" id="recCacheChip">cache —</span>
+            <span class="chip" id="recMetaText">—</span>
+          </div>
+
+          <div id="recList" class="rec-list" aria-live="polite"></div>
+        </div>
+      </div>
+
+      <aside class="side-stack">
+        <div class="panel">
+          <div class="panel-head">
+            <div>
+              <h2 class="panel-title"><span class="title-dot" style="background: var(--indigo); box-shadow: 0 0 0 4px var(--indigo-soft);"></span>Learner profile</h2>
+              <p class="panel-kicker">Signals feeding the ranker</p>
+            </div>
+            <span id="profileVariant" class="chip indigo">—</span>
+          </div>
+          <div class="panel-body" id="profileContent">
+            <div class="skeleton" style="height: 118px;"></div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head">
+            <div>
+              <h2 class="panel-title"><span class="title-dot" style="background: var(--amber); box-shadow: 0 0 0 4px rgba(255,189,90,.13);"></span>Skill knowledge graph</h2>
+              <p class="panel-kicker" id="graphKicker">Prerequisites + item co-occurrence</p>
+            </div>
+            <span class="chip amber" id="graphStatsChip">—</span>
+          </div>
+          <div class="panel-body">
+            <div id="graphContainer" class="graph-wrap" aria-label="Skill knowledge graph">
+              <div class="skeleton" style="height: 260px;"></div>
+            </div>
+            <div id="graphLegend" class="graph-legend"></div>
+            <div id="pathResult" class="path-box">
+              <div class="path-title">Learning path</div>
+              <div class="path-related">Click a skill node to inspect its prerequisite path.</div>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </section>
+
+    <section class="bottom-grid">
+      <div class="panel">
+        <div class="panel-head">
+          <div>
+            <h2 class="panel-title"><span class="title-dot" style="background: var(--violet); box-shadow: 0 0 0 4px rgba(181,140,255,.14);"></span>A/B experiment</h2>
+            <p class="panel-kicker">Deterministic SHA-256 assignment · online feedback summary</p>
+          </div>
+          <span class="chip mint" id="expLeaderChip">—</span>
+        </div>
+        <div class="panel-body">
+          <div id="expGrid" class="exp-grid">
+            <div class="skeleton" style="height: 124px;"></div>
+            <div class="skeleton" style="height: 124px;"></div>
+          </div>
+          <p id="expNote" class="profile-note"></p>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <div>
+            <h2 class="panel-title"><span class="title-dot" style="background: var(--sky); box-shadow: 0 0 0 4px rgba(79,195,247,.14);"></span>API performance</h2>
+            <p class="panel-kicker">Request tracing, latency and error tracking</p>
+          </div>
+          <span class="chip sky" id="uptimeChip">uptime —</span>
+        </div>
+        <div class="panel-body">
+          <div class="mini-stats" style="margin-top: 0;">
+            <div class="mini-stat"><b id="perfMean">—</b><span>Mean ms</span></div>
+            <div class="mini-stat"><b id="perfP50">—</b><span>P50 ms</span></div>
+            <div class="mini-stat"><b id="perfErrors">—</b><span>Error rate</span></div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Endpoint</th><th class="num">Calls</th><th class="num">Avg ms</th><th class="num">Errors</th></tr></thead>
+              <tbody id="endpointTableBody">
+                <tr><td colspan="4" style="color: var(--muted);">No requests recorded yet.</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <footer>
+      <span>SkillForge Recommendation API · <span id="footerVersion">v1.0.0</span> · cached, traced &amp; authenticated</span>
+      <span>Docs: <a href="/docs" target="_blank" rel="noopener">/docs</a> · OpenAPI: <a href="/openapi.json" target="_blank" rel="noopener">/openapi.json</a> · Health: <a href="/health" target="_blank" rel="noopener">/health</a></span>
+    </footer>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    (() => {
+      "use strict";
+
+      const CATEGORY_COLORS = {
+        "Programming": "#7c8cff",
+        "Data": "#43e0a8",
+        "AI & ML": "#ff9166",
+        "Web": "#ffbd5a",
+        "Backend": "#b58cff",
+        "Cloud & DevOps": "#4fc3f7"
+      };
+      const COMPONENT_LABELS = {
+        content: "Content fit",
+        collaborative: "Similar learners",
+        item_similarity: "Similar items",
+        knowledge_graph: "Skill graph",
+        popularity: "Popularity",
+        quality: "Quality & level",
+        freshness: "Freshness"
+      };
+      const FB_ACTIONS = [
+        { action: "like", label: "Like", icon: "👍", cls: "like" },
+        { action: "enroll", label: "Enroll", icon: "🎓", cls: "enroll" },
+        { action: "bookmark", label: "Save", icon: "🔖", cls: "enroll" },
+        { action: "rate", label: "5★ Rate", icon: "⭐", cls: "rate" },
+        { action: "dislike", label: "Dislike", icon: "👎", cls: "dislike" }
+      ];
+
+      const state = {
+        users: [],
+        graph: null,
+        selectedUserId: undefined,
+        selectedColdSkills: new Set(),
+        currentResult: null,
+        busyRecommend: false,
+        busyFeedback: false,
+        activeSkill: null,
+        toastTimer: null
+      };
+
+      const $ = (id) => document.getElementById(id);
+      const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (ch) => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      }[ch]));
+      const pct = (value, digits = 0) => `${(Number(value || 0) * 100).toFixed(digits)}%`;
+
+      function getApiKey() { return $("apiKeyInput").value.trim(); }
+
+      function setStatus(kind, text) {
+        const pill = $("connStatus");
+        pill.classList.remove("ok", "bad");
+        if (kind === "ok") pill.classList.add("ok");
+        if (kind === "bad") pill.classList.add("bad");
+        $("connText").textContent = text;
+      }
+
+      function showToast(message, kind = "ok") {
+        const toast = $("toast");
+        toast.textContent = message;
+        toast.className = `toast show ${kind === "err" ? "err" : "ok"}`;
+        clearTimeout(state.toastTimer);
+        state.toastTimer = setTimeout(() => { toast.className = "toast"; }, 4300);
+      }
+
+      async function api(path, options = {}) {
+        const headers = Object.assign({ "X-API-Key": getApiKey() }, options.headers || {});
+        if (options.body) headers["Content-Type"] = "application/json";
+        let response;
+        try {
+          response = await fetch(path, Object.assign({}, options, { headers }));
+        } catch (networkError) {
+          setStatus("bad", "API offline");
+          throw new Error("Cannot reach the API. Is the server running?");
+        }
+        let data = null;
+        try { data = await response.json(); } catch (_) { /* non-JSON error */ }
+        if (!response.ok) {
+          const error = new Error((data && data.error && data.error.message) || (data && data.detail) || `Request failed (${response.status})`);
+          error.status = response.status;
+          if (response.status === 401) setStatus("bad", "Auth failed");
+          throw error;
+        }
+        setStatus("ok", "Connected");
+        return data;
+      }
+
+      function renderSkeletons() {
+        $("recList").innerHTML = Array.from({ length: 3 }, () => '<div class="skeleton"></div>').join("");
+      }
+
+      // ------------------------------------------------------------- users & profile
+      async function loadUsers() {
+        const data = await api("/api/v1/users?limit=100");
+        state.users = data.users || [];
+        const select = $("userSelect");
+        const previous = state.selectedUserId === undefined ? "" : state.selectedUserId === null ? "new" : String(state.selectedUserId);
+        select.innerHTML = '<option value="new">✨ New visitor (cold start)</option>' + state.users.map((user) =>
+          `<option value="${user.id}">${esc(user.name)} · ${esc(user.desired_role || user.role)} (${esc(user.experience_level)})</option>`
+        ).join("");
+        if (previous === "new") {
+          select.value = "new";
+        } else if (previous && state.users.some((u) => String(u.id) === previous)) {
+          select.value = previous;
+        } else {
+          const warm = state.users.find((u) => u.id === 1) || state.users[0];
+          select.value = warm ? String(warm.id) : "new";
+        }
+        applyUserSelection();
+      }
+
+      function applyUserSelection() {
+        const value = $("userSelect").value;
+        const isNew = value === "new" || value === "";
+        state.selectedUserId = isNew ? null : Number(value);
+        $("coldStartPanel").classList.toggle("hidden", !isNew);
+        if (isNew) {
+          renderColdProfile();
+        }
+      }
+
+      async function loadProfile() {
+        if (state.selectedUserId === null) { renderColdProfile(); return; }
+        try {
+          const data = await api(`/api/v1/users/${state.selectedUserId}/profile`);
+          renderProfile(data);
+        } catch (error) {
+          $("profileContent").innerHTML = `<div class="empty-state"><strong>Profile unavailable</strong>${esc(error.message)}</div>`;
+        }
+      }
+
+      function renderProfile(data) {
+        const user = data.user;
+        const stats = data.stats;
+        const initials = user.name.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase();
+        $("profileVariant").textContent = `variant: ${data.assigned_variant}`;
+        const skills = (data.top_skills && data.top_skills.length ? data.top_skills : user.skills) || [];
+        const skillHtml = skills.length ? `<div class="skill-list">${skills.slice(0, 5).map((skill) => `
+          <div class="skill-item">
+            <div class="skill-item-head"><span>${esc(skill.name)}</span><span>interest ${Math.round(skill.interest * 100)}% · level ${Math.round(skill.proficiency * 100)}%</span></div>
+            <div class="skill-track"><div style="width:${Math.max(4, Math.round(skill.interest * 100))}%"></div></div>
+          </div>`).join("")}</div>` : '<p class="profile-note">No skill signals yet — this learner will use the cold-start path.</p>';
+        const desired = (user.desired_skills || []).map((slug) => `<span class="source-chip">${esc(String(slug).replace(/-/g, " "))}</span>`).join("");
+        $("profileContent").innerHTML = `
+          <div class="profile-card">
+            <div class="avatar">${esc(initials || "SF")}</div>
+            <div style="min-width:0;">
+              <p class="profile-name">${esc(user.name)}</p>
+              <div class="profile-role">${esc(user.desired_role || user.role)} · ${esc(user.experience_level)}</div>
+            </div>
+          </div>
+          <div class="meta-row" style="margin-top: 11px;">
+            ${stats.cold_start ? '<span class="chip amber">cold-start learner</span>' : '<span class="chip mint">warm learner</span>'}
+            <span class="chip">${esc(user.email)}</span>
+          </div>
+          <div class="mini-stats">
+            <div class="mini-stat"><b>${stats.interaction_count}</b><span>Interactions</span></div>
+            <div class="mini-stat"><b>${stats.positive_events}</b><span>Positive</span></div>
+            <div class="mini-stat"><b>${stats.negative_events}</b><span>Negative</span></div>
+          </div>
+          <div class="section-label">Desired skills</div>
+          <div class="source-chips" style="margin-top:0;">${desired || '<span class="source-chip">none selected</span>'}</div>
+          <div class="section-label">Top skill signals</div>
+          ${skillHtml}
+          ${stats.cold_start ? '<p class="profile-note">No interaction history yet — recommendations use onboarding skills, the knowledge graph and popularity.</p>' : ''}
+        `;
+      }
+
+      function renderColdProfile() {
+        $("profileVariant").textContent = "variant: hashed";
+        const skills = [...state.selectedColdSkills];
+        $("profileContent").innerHTML = `
+          <div class="profile-card">
+            <div class="avatar" style="background: linear-gradient(135deg, #7c8cff, #4fc3f7);">✨</div>
+            <div>
+              <p class="profile-name">New visitor</p>
+              <div class="profile-role">Cold-start onboarding · no interaction history</div>
+            </div>
+          </div>
+          <div class="meta-row" style="margin-top: 11px;">
+            <span class="chip amber">cold-start path</span>
+            <span class="chip">${esc($("coldLevel").value)}</span>
+          </div>
+          <div class="section-label">Selected interests</div>
+          <div class="source-chips" style="margin-top:0;">${skills.length ? skills.map((slug) => `<span class="source-chip">${esc(slug.replace(/-/g, " "))}</span>`).join("") : '<span class="source-chip">none — popularity fallback</span>'}</div>
+          <p class="profile-note">Pick one or more skills above and press <strong>Recommend</strong>. The engine expands those skills through the knowledge graph, then blends content relevance, quality and popularity.</p>
+        `;
+      }
+
+      function renderColdChips() {
+        if (!state.graph || !state.graph.nodes) return;
+        const container = $("coldSkillChips");
+        container.innerHTML = state.graph.nodes.map((node) =>
+          `<button type="button" class="skill-chip${state.selectedColdSkills.has(node.slug) ? " selected" : ""}" data-cold-skill="${esc(node.slug)}">${esc(node.name)}</button>`
+        ).join("");
+        updateColdHint();
+      }
+
+      function updateColdHint() {
+        $("coldSelectionHint").textContent = `${state.selectedColdSkills.size} skill${state.selectedColdSkills.size === 1 ? "" : "s"} selected`;
+        if (state.selectedUserId === null) renderColdProfile();
+      }
+
+      // ------------------------------------------------------------- recommendations
+      async function loadRecommendations() {
+        if (state.busyRecommend) return;
+        state.busyRecommend = true;
+        const button = $("recommendBtn");
+        const originalLabel = button.textContent;
+        button.disabled = true;
+        button.innerHTML = '<span class="spinner"></span> Ranking';
+        $("recRefreshHint").textContent = "ranking…";
+        renderSkeletons();
+        try {
+          const k = Number($("kSelect").value);
+          const payload = { k, refresh: $("refreshToggle").checked };
+          if (state.selectedUserId === null) {
+            payload.user_id = null;
+            payload.profile = {
+              desired_skills: [...state.selectedColdSkills],
+              preferred_categories: [],
+              experience_level: $("coldLevel").value
+            };
+          } else {
+            payload.user_id = state.selectedUserId;
+          }
+          const result = await api("/api/v1/recommendations", { method: "POST", body: JSON.stringify(payload) });
+          state.currentResult = result;
+          renderRecommendations(result);
+          $("recRefreshHint").textContent = new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+          setTimeout(() => { refreshMetrics().catch(() => {}); }, 120);
+        } catch (error) {
+          $("recList").innerHTML = `<div class="empty-state"><strong>Could not load recommendations</strong>${esc(error.message)}</div>`;
+          $("recRefreshHint").textContent = "error";
+        } finally {
+          state.busyRecommend = false;
+          button.disabled = false;
+          button.textContent = originalLabel;
+        }
+      }
+
+      function renderRecommendations(result) {
+        const variantChip = $("recVariantChip");
+        variantChip.textContent = `variant: ${result.variant}`;
+        variantChip.className = `chip ${result.variant === "treatment" ? "mint" : "indigo"}`;
+        $("recStrategyChip").textContent = result.strategy.replace(/_/g, " ");
+        $("recStrategyChip").className = "chip";
+        const coldChip = $("recColdChip");
+        coldChip.textContent = result.cold_start ? "cold start" : "personalized";
+        coldChip.className = `chip ${result.cold_start ? "amber" : "mint"}`;
+        const cacheChip = $("recCacheChip");
+        cacheChip.textContent = result.cache_hit ? "cache hit ⚡" : "cache miss";
+        cacheChip.className = `chip ${result.cache_hit ? "sky" : "rose"}`;
+        $("recMetaText").textContent = `${result.recommendations.length} of ${result.total_candidates} candidates`;
+
+        const list = $("recList");
+        if (!result.recommendations || !result.recommendations.length) {
+          list.innerHTML = '<div class="empty-state"><strong>No candidates found</strong>Try more skills or reset the demo database.</div>';
+          return;
+        }
+        const canFeedback = result.user_id !== null && result.user_id !== undefined;
+        list.innerHTML = result.recommendations.map((item, index) => {
+          const comps = Object.entries(item.component_scores || {}).filter(([, value]) => value > 0.015)
+            .sort((a, b) => b[1] - a[1]).slice(0, 5);
+          const compHtml = comps.map(([name, value]) => `
+            <div class="comp-row">
+              <span>${esc(COMPONENT_LABELS[name] || name)}</span>
+              <div class="comp-track"><div style="width:${Math.min(100, Math.round(value * 100))}%"></div></div>
+              <b>${Number(value).toFixed(2)}</b>
+            </div>`).join("") || '<span class="source-chip">no active components</span>';
+          const reasons = (item.reasons || []).map((reason) => `<li>${esc(reason)}</li>`).join("");
+          const sources = (item.candidate_sources || []).map((source) => `<span class="source-chip">${esc(source.replace(/_/g, " "))}</span>`).join("");
+          const matched = (item.matched_skills || []).length ? `<p class="matched-line"><strong>Matched skills:</strong> ${item.matched_skills.map(esc).join(" · ")}</p>` : "";
+          const buttons = FB_ACTIONS.map((action) => `<button type="button" class="fb-btn ${action.cls}" data-item="${item.item_id}" data-action="${action.action}" ${canFeedback ? "" : "disabled"} title="${canFeedback ? `Record ${action.label} feedback` : "Select a learner to give feedback"}">${action.icon} ${action.label}</button>`).join("");
+          return `
+            <article class="rec-card${index === 0 ? " top" : ""}" data-item-card="${item.item_id}">
+              <div class="rec-head">
+                <div class="rec-rank">#${item.rank}</div>
+                <div class="rec-title-wrap">
+                  <h3 class="rec-title">${esc(item.title)}</h3>
+                  <div class="rec-sub">
+                    <span class="chip ${item.difficulty === "beginner" ? "mint" : item.difficulty === "intermediate" ? "indigo" : "amber"}">${esc(item.difficulty)}</span>
+                    <span>${esc(item.category)}</span><span class="dot"></span>
+                    <span>${esc(item.provider)}</span><span class="dot"></span>
+                    <span>${item.duration_minutes} min</span><span class="dot"></span>
+                    <span>★ ${Number(item.rating).toFixed(1)} (${item.rating_count})</span>
+                  </div>
+                </div>
+                <div class="score-box" title="Weighted relevance score (component weights depend on A/B variant)">
+                  <div class="score-value">${Math.round(item.score * 100)}%</div>
+                  <div class="score-label">relevance</div>
+                  <div class="score-track"><div style="width:${Math.min(100, Math.round(item.score * 100))}%"></div></div>
+                </div>
+              </div>
+              <ul class="rec-reasons">${reasons}</ul>
+              <div class="rec-details">
+                <div class="detail-box">
+                  <div class="detail-title">Why this ranks here</div>
+                  <div class="comp-list">${compHtml}</div>
+                  <div class="source-chips">${sources}</div>
+                </div>
+                <div class="detail-box">
+                  <div class="detail-title">Skill match</div>
+                  ${matched || '<p class="matched-line" style="color:var(--muted);">General popularity / quality signal</p>'}
+                  <p class="matched-line" style="color:var(--muted); margin-bottom:0;">Feedback updates the learner profile instantly and invalidates cached recommendations.</p>
+                </div>
+              </div>
+              <div class="fb-row">
+                <span class="fb-label">Give feedback</span>${buttons}
+              </div>
+            </article>`;
+        }).join("");
+      }
+
+      async function handleFeedback(event) {
+        const button = event.target.closest(".fb-btn");
+        if (!button || state.busyFeedback) return;
+        if (state.selectedUserId === null) {
+          showToast("Select an existing learner to record feedback. New visitors can still get cold-start recommendations.", "err");
+          return;
+        }
+        const itemId = Number(button.dataset.item);
+        const action = button.dataset.action;
+        const payload = {
+          user_id: state.selectedUserId,
+          item_id: itemId,
+          interaction_type: action,
+          variant: state.currentResult ? state.currentResult.variant : undefined,
+          context: { source: "dashboard" }
+        };
+        if (action === "rate") payload.value = 5;
+        state.busyFeedback = true;
+        const card = button.closest(".rec-card");
+        if (card) card.querySelectorAll(".fb-btn").forEach((btn) => { btn.disabled = true; });
+        button.classList.add("sent");
+        try {
+          const result = await api("/api/v1/feedback", { method: "POST", body: JSON.stringify(payload) });
+          const updated = result.updated_skills && result.updated_skills.length ? ` · updated ${result.updated_skills.join(", ")}` : "";
+          showToast(`Recorded ${result.interaction_type} (signal ${result.weight > 0 ? "+" : ""}${result.weight})${updated} · ${result.cache_entries_invalidated} cache entr${result.cache_entries_invalidated === 1 ? "y" : "ies"} invalidated.`, "ok");
+          await Promise.all([loadProfile(), loadRecommendations()]);
+          loadExperiments().catch(() => {});
+          setTimeout(() => { refreshMetrics().catch(() => {}); }, 120);
+        } catch (error) {
+          showToast(`Feedback failed: ${error.message}`, "err");
+          if (card) card.querySelectorAll(".fb-btn").forEach((btn) => { btn.disabled = false; });
+        } finally {
+          state.busyFeedback = false;
+          button.classList.remove("sent");
+        }
+      }
+
+      // ------------------------------------------------------------- knowledge graph
+      async function loadGraph() {
+        const data = await api("/api/v1/knowledge-graph");
+        state.graph = data;
+        renderGraph(data);
+        $("graphStatsChip").textContent = `${data.stats.node_count} skills · ${data.stats.edge_count} edges`;
+        $("graphKicker").textContent = "Prerequisites + item co-occurrence";
+        renderColdChips();
+        const preferred = data.nodes.find((node) => node.slug === "machine-learning") || data.nodes[0];
+        if (preferred) loadLearningPath(preferred.slug);
+      }
+
+      function wrapLabel(name) {
+        const words = String(name).split(/\s+/);
+        const lines = [];
+        let current = "";
+        for (const word of words) {
+          if (!current.length) { current = word; }
+          else if ((current + " " + word).length <= 12) { current += " " + word; }
+          else { lines.push(current); current = word; }
+        }
+        if (current) lines.push(current);
+        if (lines.length === 1 && lines[0].length > 12) {
+          const mid = Math.ceil(lines[0].length / 2);
+          return [lines[0].slice(0, mid), lines[0].slice(mid)];
+        }
+        return lines.slice(0, 2);
+      }
+
+      function renderGraph(data) {
+        const nodes = data.nodes || [];
+        const edges = data.edges || [];
+        const width = 480, height = 410, cx = 240, cy = 182, rx = 162, ry = 124;
+        const positions = new Map();
+        nodes.forEach((node, index) => {
+          const angle = (-Math.PI / 2) + (index * 2 * Math.PI / Math.max(nodes.length, 1));
+          positions.set(node.id, { x: cx + rx * Math.cos(angle), y: cy + ry * Math.sin(angle) });
+        });
+        const edgeMarkup = edges.map((edge) => {
+          const a = positions.get(edge.source), b = positions.get(edge.target);
+          if (!a || !b) return "";
+          const isPrereq = edge.relation === "prerequisite";
+          const stroke = isPrereq ? "#43e0a8" : "#8ea1c4";
+          const opacity = isPrereq ? 0.48 : 0.18 + Math.min(0.2, edge.weight * 0.18);
+          const strokeWidth = (isPrereq ? 1.5 : 0.7) + Math.min(1.6, edge.weight * 1.2);
+          return `<line x1="${a.x.toFixed(1)}" y1="${a.y.toFixed(1)}" x2="${b.x.toFixed(1)}" y2="${b.y.toFixed(1)}" stroke="${stroke}" stroke-opacity="${opacity.toFixed(2)}" stroke-width="${strokeWidth.toFixed(2)}" ${isPrereq ? 'stroke-dasharray="4 3"' : ""}></line>`;
+        }).join("");
+        const nodeMarkup = nodes.map((node) => {
+          const pos = positions.get(node.id);
+          const color = CATEGORY_COLORS[node.category] || "#7c8cff";
+          const lines = wrapLabel(node.name);
+          const label = lines.map((line, i) => `<tspan x="${pos.x.toFixed(1)}" dy="${i === 0 ? 27 : 11}">${esc(line)}</tspan>`).join("");
+          const active = state.activeSkill === node.slug ? " active" : "";
+          return `<g class="graph-node${active}" data-skill="${esc(node.slug)}" tabindex="0" role="button" aria-label="${esc(node.name)} skill">
+            <title>${esc(node.name)} · ${esc(node.category)}${node.prerequisites.length ? " · prerequisites: " + esc(node.prerequisites.join(", ")) : ""}</title>
+            <circle cx="${pos.x.toFixed(1)}" cy="${pos.y.toFixed(1)}" r="15" fill="${color}" fill-opacity="0.9" stroke="#0b1224" stroke-width="2.5"></circle>
+            <circle cx="${pos.x.toFixed(1)}" cy="${pos.y.toFixed(1)}" r="4.5" fill="#08101f" fill-opacity="0.72"></circle>
+            <text x="${pos.x.toFixed(1)}" y="${pos.y.toFixed(1)}" text-anchor="middle" fill="#d7e1f5" font-size="9.3" font-weight="650" font-family="ui-sans-serif, system-ui, sans-serif">${label}</text>
+          </g>`;
+        }).join("");
+        $("graphContainer").innerHTML = `<svg class="graph-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="Skill knowledge graph">${edgeMarkup}${nodeMarkup}</svg>`;
+        const categories = [...new Set(nodes.map((node) => node.category))];
+        const prereqCount = edges.filter((edge) => edge.relation === "prerequisite").length;
+        $("graphLegend").innerHTML = categories.map((category) => `<span class="legend-item"><i class="legend-dot" style="background:${CATEGORY_COLORS[category] || "#7c8cff"}"></i>${esc(category)}</span>`).join("") +
+          `<span class="legend-item"><i class="legend-dot" style="background:#43e0a8"></i>prerequisite (${prereqCount})</span><span class="legend-item"><i class="legend-dot" style="background:#8ea1c4"></i>co-occurrence (${edges.length - prereqCount})</span>`;
+      }
+
+      async function loadLearningPath(slug) {
+        if (!slug) return;
+        state.activeSkill = slug;
+        document.querySelectorAll(".graph-node").forEach((node) => {
+          node.classList.toggle("active", node.dataset.skill === slug);
+        });
+        try {
+          const data = await api(`/api/v1/skills/${encodeURIComponent(slug)}/learning-path`);
+          const chain = (data.learning_path || []).map((step, index) =>
+            `${index > 0 ? '<span class="path-arrow">→</span>' : ""}<span class="path-step${step.is_target ? " target" : ""}">${esc(step.name)}</span>`
+          ).join("");
+          const related = (data.related_skills || []).slice(0, 5).map((skill) => `${esc(skill.name)} (${Number(skill.weight).toFixed(2)})`).join(" · ");
+          $("pathResult").innerHTML = `
+            <div class="path-title">Learning path · ${esc(data.target.name)}</div>
+            <div class="path-chain">${chain || '<span class="path-step target">Start here</span>'}</div>
+            ${related ? `<div class="path-related"><strong>Related skills:</strong> ${related}</div>` : '<div class="path-related">No adjacent skills yet — this is a great starting point.</div>'}
+          `;
+        } catch (error) {
+          $("pathResult").innerHTML = `<div class="path-title">Learning path</div><div class="path-related">${esc(error.message)}</div>`;
+        }
+      }
+
+      // ------------------------------------------------------------- experiments & metrics
+      async function loadExperiments() {
+        const data = await api("/api/v1/experiments");
+        const variants = data.variants || {};
+        const names = Object.keys(variants);
+        $("expLeaderChip").textContent = data.leader_by_positive_rate ? `leader: ${data.leader_by_positive_rate}` : "no events yet";
+        $("expGrid").innerHTML = names.map((name) => {
+          const item = variants[name];
+          const leader = data.leader_by_positive_rate === name && item.events > 0;
+          return `
+            <div class="exp-card${leader ? " leader" : ""}">
+              <div class="exp-head"><span class="exp-name">${esc(name)}</span>${leader ? '<span class="exp-crown">LEADER</span>' : ""}</div>
+              <div class="exp-rate">${pct(item.positive_rate, 1)}</div>
+              <div class="exp-track"><div style="width:${Math.min(100, Math.round(item.positive_rate * 100))}%"></div></div>
+              <div class="exp-meta">${item.events} events · ${item.users} users · avg signal ${Number(item.avg_signal).toFixed(2)}</div>
+            </div>`;
+        }).join("");
+        $("expNote").textContent = `${data.note || ""} Assignment: ${data.assignment || "deterministic"}; treatment share ${pct(data.treatment_share)}.`;
+      }
+
+      async function refreshMetrics() {
+        const data = await api("/api/v1/metrics");
+        const requests = data.requests || {};
+        const latency = data.latency_ms || {};
+        const engine = data.engine || {};
+        const cache = engine.cache || {};
+        $("kpiRequests").textContent = Number(requests.total || 0).toLocaleString();
+        $("kpiRequestsSub").textContent = `${requests.errors || 0} errors · ${(requests.error_rate || 0) * 100 < 0.01 ? "0" : pct(requests.error_rate, 2)} error rate`;
+        $("kpiP95").textContent = `${Number(latency.p95_ms || 0).toFixed(1)} ms`;
+        $("kpiP95Sub").textContent = `p50 ${Number(latency.p50_ms || 0).toFixed(2)} ms · max ${Number(latency.max_ms || 0).toFixed(1)} ms`;
+        $("kpiCache").textContent = pct(cache.hit_rate || 0, 1);
+        $("kpiCacheSub").textContent = `${cache.hits || 0} hits · ${cache.misses || 0} misses · ${cache.size || 0}/${cache.maxsize || 0} entries`;
+        $("kpiServed").textContent = Number(engine.recommendations_served || 0).toLocaleString();
+        $("kpiServedSub").textContent = `${engine.cold_start_requests || 0} cold-start · ${engine.feedback_recorded || 0} feedback events`;
+        $("perfMean").textContent = Number(latency.mean_ms || 0).toFixed(2);
+        $("perfP50").textContent = Number(latency.p50_ms || 0).toFixed(2);
+        $("perfErrors").textContent = pct(requests.error_rate || 0, 1);
+        $("uptimeChip").textContent = `uptime ${Math.round(data.uptime_seconds || 0)}s`;
+        const application = data.application || {};
+        $("footerVersion").textContent = `v${application.version || "1.0.0"} · Python ${application.python_version || ""}`.trim();
+        const endpoints = Object.entries(data.endpoints || {}).sort((a, b) => b[1].count - a[1].count).slice(0, 6);
+        $("endpointTableBody").innerHTML = endpoints.length ? endpoints.map(([endpoint, stats]) => `
+          <tr>
+            <td class="mono">${esc(endpoint)}</td>
+            <td class="num">${stats.count}</td>
+            <td class="num">${Number(stats.avg_ms).toFixed(2)}</td>
+            <td class="num">${stats.errors}</td>
+          </tr>`).join("") : '<tr><td colspan="4" style="color: var(--muted);">No requests recorded yet.</td></tr>';
+      }
+
+      // ------------------------------------------------------------- events & init
+      function bindEvents() {
+        $("userSelect").addEventListener("change", () => {
+          applyUserSelection();
+          loadRecommendations();
+          loadProfile();
+        });
+        $("kSelect").addEventListener("change", () => loadRecommendations());
+        $("recommendBtn").addEventListener("click", () => loadRecommendations());
+        $("coldLevel").addEventListener("change", () => { updateColdHint(); });
+        $("coldSkillChips").addEventListener("click", (event) => {
+          const chip = event.target.closest("[data-cold-skill]");
+          if (!chip) return;
+          const slug = chip.dataset.coldSkill;
+          if (state.selectedColdSkills.has(slug)) state.selectedColdSkills.delete(slug);
+          else state.selectedColdSkills.add(slug);
+          chip.classList.toggle("selected", state.selectedColdSkills.has(slug));
+          updateColdHint();
+        });
+        $("recList").addEventListener("click", handleFeedback);
+        $("graphContainer").addEventListener("click", (event) => {
+          const node = event.target.closest("[data-skill]");
+          if (node) loadLearningPath(node.dataset.skill);
+        });
+        $("graphContainer").addEventListener("keydown", (event) => {
+          if (event.key !== "Enter" && event.key !== " ") return;
+          const node = event.target.closest("[data-skill]");
+          if (node) { event.preventDefault(); loadLearningPath(node.dataset.skill); }
+        });
+        $("keyToggle").addEventListener("click", () => {
+          const input = $("apiKeyInput");
+          const show = input.type === "password";
+          input.type = show ? "text" : "password";
+          $("keyToggle").textContent = show ? "Hide" : "Show";
+        });
+        $("apiKeyInput").addEventListener("change", () => {
+          try { localStorage.setItem("skillforge_api_key", getApiKey()); } catch (_) { /* storage unavailable */ }
+          bootstrapData();
+        });
+        $("apiKeyInput").addEventListener("keydown", (event) => {
+          if (event.key === "Enter") { event.preventDefault(); $("apiKeyInput").blur(); }
+        });
+      }
+
+      async function bootstrapData() {
+        setStatus("", "Connecting…");
+        try {
+          const results = await Promise.allSettled([loadUsers(), loadGraph(), refreshMetrics(), loadExperiments()]);
+          const firstFailure = results.find((entry) => entry.status === "rejected");
+          if (firstFailure) throw firstFailure.reason;
+          await Promise.all([loadProfile(), loadRecommendations()]);
+        } catch (error) {
+          setStatus("bad", error.status === 401 ? "Auth failed" : "API error");
+          $("recList").innerHTML = `<div class="empty-state"><strong>Dashboard could not connect</strong>${esc(error.message)}<br><br>Check the API key in the top bar (default <code>dev-api-key</code>) and make sure the API is running.</div>`;
+          $("expGrid").innerHTML = '<div class="empty-state" style="grid-column: 1 / -1; margin-top: 0;">Experiment data unavailable.</div>';
+          $("graphContainer").innerHTML = '<div class="empty-state">Knowledge graph unavailable.</div>';
+        }
+      }
+
+      function init() {
+        try {
+          const saved = localStorage.getItem("skillforge_api_key");
+          if (saved) $("apiKeyInput").value = saved;
+        } catch (_) { /* storage unavailable */ }
+        bindEvents();
+        bootstrapData();
+      }
+
+      document.addEventListener("DOMContentLoaded", init);
+    })();
+  </script>
+</body>
+</html>

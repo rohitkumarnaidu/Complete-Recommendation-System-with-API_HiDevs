@@ -1,0 +1,861 @@
+{
+  "info": {
+    "_postman_id": "a7c1d9e4-skillforge-recommender-2026",
+    "name": "SkillForge Recommendation API",
+    "description": "Complete collection for the SkillForge recommendation system capstone.\n\nSet collection variables:\n- base_url: http://localhost:8000\n- api_key: dev-api-key (must match your API_KEY env var)\n\nPublic assignment-compatible endpoints (no key required): GET /health, GET /recommend/{user_id}, POST /feedback (accepts content_id/type/rating aliases), GET /metrics, plus the dashboard and OpenAPI docs. Protected /api/v1/* requests send the X-API-Key header.\n\nSuggested demo order: seed the database (`python scripts/seed_data.py --reset`), start the API (`uvicorn api.app:app --port 8000`), then run Health -> GET /recommend/1?limit=5 (compat) -> POST /feedback with content_id (compat) -> GET /metrics (compat) -> versioned recommendations, cold-start, KG and experiments.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:8000",
+      "type": "string"
+    },
+    {
+      "key": "api_key",
+      "value": "dev-api-key",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "Public",
+      "description": "Unauthenticated endpoints: health check, dashboard and OpenAPI schema.",
+      "item": [
+        {
+          "name": "Health check",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/health",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "health"
+              ]
+            },
+            "description": "Liveness, database connectivity, version and uptime."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('healthy', () => pm.expect(pm.response.json().status).to.eql('healthy'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Dashboard",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                ""
+              ]
+            },
+            "description": "Interactive single-file HTML dashboard."
+          }
+        },
+        {
+          "name": "OpenAPI schema",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/openapi.json",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "openapi.json"
+              ]
+            },
+            "description": "Machine-readable OpenAPI schema (also available as Swagger UI at /docs)."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Compatibility (public — assignment endpoints)",
+      "description": "Unauthenticated assignment-compatible routes: GET /recommend/{user_id}, POST /feedback, GET /metrics. Feedback accepts content_id/type/rating as aliases for item_id/interaction_type/value.",
+      "item": [
+        {
+          "name": "GET /recommend/{user_id} (public)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/recommend/1?limit=5",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "recommend",
+                "1"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "5"
+                }
+              ]
+            },
+            "description": "Assignment-compatible recommendation route; no API key needed. limit defaults to 10 (1-50); k is accepted as an alias; refresh=true bypasses the response cache."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('has 5 recommendations', () => pm.expect(body.recommendations.length).to.eql(5));",
+                  "pm.test('content_id alias matches item_id', () => pm.expect(body.recommendations[0].content_id).to.eql(body.recommendations[0].item_id));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "POST /feedback (public, content_id/type aliases)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"user_id\": 1,\n  \"content_id\": 4,\n  \"type\": \"like\",\n  \"context\": {\"source\": \"postman\"}\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/feedback",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "feedback"
+              ]
+            },
+            "description": "Assignment-compatible feedback route; no API key needed. Accepts content_id/type/rating aliases as well as item_id/interaction_type/value. Use {\"user_id\": 1, \"content_id\": 5, \"rating\": 5} for a rating-only payload."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 201', () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "pm.test('content_id alias matches item_id', () => pm.expect(body.content_id).to.eql(body.item_id));",
+                  "pm.test('interaction recorded', () => pm.expect(body.interaction_type).to.eql('like'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET /metrics (public)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/metrics",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "metrics"
+              ]
+            },
+            "description": "Assignment-compatible metrics route; no API key needed. Returns request counts, error rate, latency percentiles, per-endpoint stats, cache/engine stats and app metadata."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('has request metrics', () => pm.expect(body.requests.total).to.be.above(0));",
+                  "pm.test('has latency metrics', () => pm.expect(body.latency_ms).to.have.property('p95_ms'));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Recommendations",
+      "description": "Personalized, cold-start and similar-item recommendations.",
+      "item": [
+        {
+          "name": "POST recommendations (warm learner)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{api_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"user_id\": 1,\n  \"k\": 5,\n  \"refresh\": false\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/recommendations",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "recommendations"
+              ]
+            },
+            "description": "Hybrid personalized recommendations for an existing learner. Variant is assigned deterministically by SHA-256 unless overridden."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('has 5 recommendations', () => pm.expect(body.recommendations.length).to.eql(5));",
+                  "pm.test('has explanations', () => pm.expect(body.recommendations[0].reasons.length).to.be.above(0));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "POST recommendations (cold-start onboarding profile)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{api_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"k\": 5,\n  \"profile\": {\n    \"desired_skills\": [\"python\", \"machine-learning\"],\n    \"preferred_categories\": [\"AI & ML\"],\n    \"experience_level\": \"beginner\",\n    \"desired_role\": \"ML Engineer\",\n    \"skill_interests\": {\"machine-learning\": 0.9}\n  }\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/recommendations",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "recommendations"
+              ]
+            },
+            "description": "Anonymous visitor with onboarding profile. Returns strategy=cold_start_profile."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test('cold start profile', () => pm.expect(body.strategy).to.eql('cold_start_profile'));",
+                  "pm.test('cold_start true', () => pm.expect(body.cold_start).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "POST recommendations (anonymous popularity fallback)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{api_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"k\": 5\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/recommendations",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "recommendations"
+              ]
+            },
+            "description": "No user and no profile: popularity + quality fallback with deterministic exploration (strategy=cold_start_popularity)."
+          }
+        },
+        {
+          "name": "GET recommendations by user (cached)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{api_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/recommendations/1?k=10&refresh=false",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "recommendations",
+                "1"
+              ],
+              "query": [
+                {
+                  "key": "k",
+                  "value": "10"
+                },
+                {
+                  "key": "refresh",
+                  "value": "false",
+                  "description": "Set true to bypass the TTL/LRU cache"
+                }
+              ]
+            },
+            "description": "Recommendations for learner 1. Calling twice returns cache_hit=true on the second call."
+          }
+        },
+        {
+          "name": "GET recommendations by user (forced treatment variant)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{api_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/recommendations/1?k=5&variant=treatment&refresh=true",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "recommendations",
+                "1"
+              ],
+              "query": [
+                {
+                  "key": "k",
+                  "value": "5"
+                },
+                {
+                  "key": "variant",
+                  "value": "treatment",
+                  "description": "control | treatment"
+                },
+                {
+                  "key": "refresh",
+                  "value": "true"
+                }
+              ]
+            },
+            "description": "Force the full hybrid treatment variant and bypass the cache for what-if testing."
+          }
+        },
+        {
+          "name": "GET similar items",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{api_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/items/1/similar?k=4",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "items",
+                "1",
+                "similar"
+              ],
+              "query": [
+                {
+                  "key": "k",
+                  "value": "4"
+                },
+                {
+                  "key": "refresh",
+                  "value": "false"
+                }
+              ]
+            },
+            "description": "Content + collaborative + knowledge-graph similar items for Python Foundations."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Feedback",
+      "description": "Record interactions; updates profiles in real time and invalidates caches.",
+      "item": [
+        {
+          "name": "POST feedback (like)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{api_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"user_id\": 1,\n  \"item_id\": 4,\n  \"interaction_type\": \"like\",\n  \"context\": {\"source\": \"postman\", \"surface\": \"home\"}\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/feedback",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "feedback"
+              ]
+            },
+            "description": "Like event: weight +1.0, boosts item skills and busts user/similar caches."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 201', () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "pm.test('weight 1.0', () => pm.expect(body.weight).to.eql(1.0));",
+                  "pm.test('profile updated', () => pm.expect(body.profile_updated).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "POST feedback (5-star rating)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{api_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"user_id\": 2,\n  \"item_id\": 5,\n  \"interaction_type\": \"rate\",\n  \"value\": 5\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/feedback",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "feedback"
+              ]
+            },
+            "description": "Rating event: value 1-5 required, mapped to (value-3)*0.75 (5 stars -> +1.5)."
+          }
+        },
+        {
+          "name": "POST feedback (dislike)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{api_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"user_id\": 1,\n  \"item_id\": 2,\n  \"interaction_type\": \"dislike\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/feedback",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "feedback"
+              ]
+            },
+            "description": "Negative event: weight -1.5; item is excluded/penalised on the next recommendation."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Users",
+      "description": "Learner onboarding, listing and profile inspection.",
+      "item": [
+        {
+          "name": "POST create user",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{api_key}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"New Learner\",\n  \"email\": \"new.learner@example.com\",\n  \"desired_role\": \"ML Engineer\",\n  \"experience_level\": \"beginner\",\n  \"desired_skills\": [\"python\", \"machine-learning\"],\n  \"preferred_categories\": [\"AI & ML\"],\n  \"skills\": [\n    {\"skill\": \"python\", \"proficiency\": 0.4, \"interest\": 0.9},\n    {\"skill\": \"machine-learning\", \"proficiency\": 0.1, \"interest\": 0.8}\n  ]\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/v1/users",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "users"
+              ]
+            },
+            "description": "Create a cold-start learner. Duplicate email returns 409 conflict."
+          }
+        },
+        {
+          "name": "GET list users",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{api_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/users?limit=10&offset=0",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "users"
+              ],
+              "query": [
+                {
+                  "key": "limit",
+                  "value": "10"
+                },
+                {
+                  "key": "offset",
+                  "value": "0"
+                }
+              ]
+            },
+            "description": "Paginated learners. Seeded database contains 40 users (5 cold-start)."
+          }
+        },
+        {
+          "name": "GET user profile",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{api_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/users/1/profile",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "users",
+                "1",
+                "profile"
+              ]
+            },
+            "description": "Profile with skill signals, interaction counts, cold-start flag and assigned A/B variant."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Catalog & Knowledge Graph",
+      "description": "Browse items and inspect the skill knowledge graph and prerequisite paths.",
+      "item": [
+        {
+          "name": "GET items (filtered)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{api_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/items?category=Data&difficulty=beginner&limit=20",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "items"
+              ],
+              "query": [
+                {
+                  "key": "category",
+                  "value": "Data"
+                },
+                {
+                  "key": "difficulty",
+                  "value": "beginner"
+                },
+                {
+                  "key": "limit",
+                  "value": "20"
+                }
+              ]
+            },
+            "description": "Catalog browser with optional category/difficulty filters and pagination."
+          }
+        },
+        {
+          "name": "GET knowledge graph",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{api_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/knowledge-graph",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "knowledge-graph"
+              ]
+            },
+            "description": "14 skill nodes and prerequisite + co-occurrence weighted edges."
+          }
+        },
+        {
+          "name": "GET learning path",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{api_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/skills/machine-learning/learning-path",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "skills",
+                "machine-learning",
+                "learning-path"
+              ]
+            },
+            "description": "Prerequisite learning path and related skills. Accepts slug or display name."
+          }
+        }
+      ]
+    },
+    {
+      "name": "Experiments & System",
+      "description": "A/B summaries, assignments, performance metrics and cache management.",
+      "item": [
+        {
+          "name": "GET experiments summary",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{api_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/experiments",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "experiments"
+              ]
+            },
+            "description": "Descriptive online A/B summary (events, users, positive rate, avg signal) plus control/treatment weights."
+          }
+        },
+        {
+          "name": "GET experiment assignment",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{api_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/experiments/assignment/42",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "experiments",
+                "assignment",
+                "42"
+              ]
+            },
+            "description": "Deterministic SHA-256 variant assignment for a user id."
+          }
+        },
+        {
+          "name": "GET performance metrics",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{api_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/metrics",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "metrics"
+              ]
+            },
+            "description": "Request counts, error rate, latency percentiles, per-endpoint stats, cache hit rate and engine stats."
+          }
+        },
+        {
+          "name": "POST clear cache",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{api_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/cache/clear",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "cache",
+                "clear"
+              ]
+            },
+            "description": "Flush the in-memory TTL/LRU response cache."
+          }
+        }
+      ]
+    }
+  ]
+}

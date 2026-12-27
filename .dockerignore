@@ -1,0 +1,15 @@
+.git
+.gitignore
+.pytest_cache
+.coverage
+htmlcov
+__pycache__
+*.py[cod]
+*.db
+*.sqlite
+*.zip
+.venv
+venv
+.env
+demo/screenshots
+node_modules
