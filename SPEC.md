@@ -88,6 +88,7 @@ gaps listed next.
 | Uncached concurrent load was too slow (~957 ms P95) | R8 failure under `refresh=true` | Added thread-safe cached catalog snapshot (TTL 60 s, invalidated on feedback/cache clear) and similarity caches; bypass P95 fell to ~128 ms (under the 200 ms target) |
 | No explicit research/plan/spec artifact | Deliverable clarity | Added this `SPEC.md` |
 | Docs, Postman, demo, ZIP not aligned with compatibility routes/table names | Submission consistency | Updated README, Postman collection, demo script/scripted demo and rebuilt/verified the ZIP |
+| Frontend was a single-file utility dashboard with minimal mobile, theming or exploration UX | Production-level presentation and usability | Rebuilt `api/static/` as a self-hosted editorial workspace: five hash-routed views (Discover, Library, Skill map, Experiments, API console), design system with light/dark themes, self-hosted fonts, command palette, 3-step onboarding dialog, resource drawer, toasts, skeletons and responsive mobile layout; FastAPI mounts `/static`; covered by static-asset API test and Playwright QA |
 
 ### 2.2 Architectural decisions
 
@@ -127,6 +128,9 @@ The work was executed in the requested order:
 6. **Test** — unit/integration suite, coverage threshold, evaluation report, live load test,
    demo script, Docker config validation, extracted-ZIP verification.
 7. **Docs** — README, SPEC, evaluation/load reports, Postman, demo script/screenshots, ZIP.
+8. **UI/UX redesign** — planned and built the editorial workspace frontend from scratch
+   (design tokens, views, charts, API console, onboarding, themes, responsive layouts), verified
+   desktop/mobile and light/dark flows with Playwright, then refreshed screenshots and docs.
 
 ---
 
@@ -330,6 +334,56 @@ structured JSON request logs (`event=http_request`), and records totals, status 
 latency quantiles (mean/P50/P95/P99/max), per-endpoint stats and error rate available at
 `/metrics` and `/api/v1/metrics`.
 
+### 4.8 Frontend workspace (UI/UX)
+
+The dashboard at `/` is a production-style, self-hosted single-page workspace delivered from
+`api/static/` (HTML shell, CSS design system, native ES modules, self-hosted `woff2` fonts, SVG
+favicon). It requires no build step, no Node runtime and no external CDN, so it works offline or on
+an air-gapped deployment and auto-connects with `dev-api-key` (editable in settings, stored in
+`localStorage`).
+
+**Visual system.** Warm editorial workspace: parchment canvas, white surfaces, ink typography,
+cobalt primary actions, persimmon accent, category-specific SVG cover art and a seven-colour
+scoring palette. Full light and dark themes follow `prefers-color-scheme` on first visit and persist
+manual choices. Typography is Instrument Sans (UI), Instrument Serif (display) and JetBrains Mono
+(data/code), bundled under the SIL Open Font License (`api/static/fonts/LICENSE.md`).
+
+**Views (hash routed).**
+
+| Route | View | Highlights |
+|---|---|---|
+| `#/discover` | Discover | Greeting + learner context, top-pick feature card with cover art, match score, reasons, composition bar, inline like/save/dismiss; ranked shortlist; profile rail (events, goal chips, top skill signals); ranking-model weight card |
+| `#/library` | Library | 44 resources as category cover cards; live search across title/skill/provider/tags; category, difficulty and sort filters; opens the shared resource drawer |
+| `#/skills` | Skill map | SVG knowledge graph with prerequisite/co-occurrence edges, node selection, search highlighting, prerequisite-only toggle, learning-path and related-skill inspector, resource links and skill directory; deep links (`#/skills/{slug}`) |
+| `#/experiments` | Experiments | Control vs treatment cards, Wilson 95% CI chart, two-proportion z-test (computed client-side), variant weight comparison, interaction mix, deterministic assignment checker, operational metrics and endpoint timing table |
+| `#/playground` | API console | Catalogue of 18 public + keyed endpoints grouped by area; path/query/body request builder; URL preview; highlighted JSON response with status, latency, request/trace IDs; cURL/JavaScript/Python snippets; copy and replayable history; deep links (`#/playground/{endpoint}`) |
+
+**Interaction model.** Slide-over resource drawer (why it surfaced, score composition that
+reconciles weighted component contributions against any negative-feedback penalty, similar items,
+feedback buttons and 5-star rating); searchable learner switcher; 3-step onboarding modal
+(profile → goals → review) that creates a real learner via `POST /api/v1/users` and shows cold-start
+picks; command palette (`⌘K`/`Ctrl+K` or `/`) over views, skills, resources and actions; settings
+popover (API key reveal/save, connection test, keyed-route guidance); toast notifications; loading
+skeletons, empty states and retryable error states. Theme, API key and active learner persist in
+`localStorage`.
+
+**Accessibility & responsiveness.** Native `<dialog>` modal with focus restoration, focus trapping
+in drawer/command palette, focus-visible rings, skip link, ARIA labels, reduced-motion support and
+semantic landmarks. Below 960 px the sidebar becomes an off-canvas drawer with scrim; grids, tables,
+drawer and console stack cleanly down to 390 px. Verified with Playwright across desktop and mobile
+viewports in light and dark themes (79 interaction/visual checks: Discover, drawer feedback,
+learner switching, command palette, Library filters, Skill map, Experiments/assignment/metrics,
+API console send/errors/history/copy, settings & API-key reconnect, theme persistence, onboarding
+creation, mobile navigation/overflow).
+
+**Frontend architecture.** `index.html` defines the shell, popovers, overlays, dialog and boot
+config. `js/app.js` owns state, routing, loaders, actions and delegated events; `js/views.js` holds
+pure view templates; `js/charts.js` computes SVG charts, layout, Wilson intervals and z-tests;
+`js/covers.js` renders category artwork; `js/domain.js` holds metadata, formatters and the endpoint
+registry; `js/api.js` is the fetch wrapper (auth header, timeout/abort, normalized `ApiError`,
+trace metadata); `js/icons.js` the inline SVG icon set. `css/app.css` implements tokens, components
+and responsive rules. FastAPI mounts `/static` and serves `/` with `Cache-Control: no-cache`.
+
 ---
 
 ## 5. Non-Functional Requirements & Measured Results
@@ -338,7 +392,8 @@ latency quantiles (mean/P50/P95/P99/max), per-endpoint stats and error rate avai
 |---|---|---|---|
 | Recommendation response time | <200 ms | Warm cache P95 25.9 ms, cache-bypass P95 128.0 ms (10 concurrent users, 0 errors) | `load_test_report.md` |
 | Concurrent users | Simulate 10 | 10 barrier-synchronized workers, 0 errors in both phases | `scripts/load_test.py`, `load_test_report.md` |
-| Core test coverage | ≥80% | **99%** across `data/`, `engine/`, `api/` (2,330 statements, 30 missed); 54 tests pass | pytest coverage output |
+| Core test coverage | ≥80% | **99%** across `data/`, `engine/`, `api/` (2,333 statements, 30 missed); 55 tests pass | pytest coverage output |
+| Frontend delivery | Offline/self-hosted, responsive, accessible, production polish | No CDN/build step; self-hosted fonts + inline SVG + ES modules; static-asset test; 79-check Playwright QA pass on desktop/mobile and light/dark | `api/static/`, `tests/test_api.py`, Playwright QA |
 | Offline quality (K=5) | Precision/Recall/NDCG@5 reported | Treatment P@5 0.1086 / R@5 0.5429 / NDCG@5 0.3604 vs control 0.0514 / 0.2571 / 0.1574 | `evaluation_report.md` |
 | Offline quality (K=10) | Ranking lift vs control | Treatment NDCG@10 0.4325 vs 0.2195; Recall@10 0.7714 vs 0.4571; coverage 1.0 vs 0.8409 | `evaluation_report.md` |
 | Dataset size | ≥10 users, ≥20 content | 40 users, 44 content items, 14 skills, 1,011 interactions | `scripts/seed_data.py` |
@@ -354,16 +409,16 @@ latency quantiles (mean/P50/P95/P99/max), per-endpoint stats and error rate avai
 |---|---|---|
 | R1 six tables, repository pattern | `data/models.py`, `data/repositories.py`, `data/database.py` | `tests/test_data.py` asserts exact table/column names, CRUD, constraints, rollback |
 | R2 engine | `engine/{orchestrator,similarity,candidate_gen,scorer,evaluator,knowledge_graph,ab_testing,cache}.py` | `tests/test_engine.py` (19 tests) |
-| R3 core endpoints + versioned API | `api/app.py`, `api/schemas.py` | `tests/test_api.py` (23 tests), OpenAPI route test, live demo |
+| R3 core endpoints + versioned API | `api/app.py`, `api/schemas.py` | `tests/test_api.py` (24 tests), OpenAPI route test, live demo |
 | R4 error handling | exception handlers + Pydantic validators | API tests for 400/401/404/405/409/422/500; compat 404/422 tests |
 | R5 logging/tracing | `api/observability.py`, middleware | tracing tests + structured logs |
 | R6 dataset | `scripts/seed_data.py` | seed/idempotency tests; report metadata |
 | R7 evaluation report | `scripts/evaluate.py`, `engine/evaluator.py`, `evaluation_report.md` | K=5/K=10 tables, baselines, cold start, latency; CLI prints K=5 explicitly |
 | R8 performance + load test | `scripts/load_test.py`, `load_test_report.md`, snapshot/similarity caches | 10 concurrent users, P95 <200 ms both warm and bypass, 0 errors |
-| R9 unit tests ≥80% | `tests/`, `pytest.ini` | 54 passed; 99% core coverage; `--cov-fail-under=80` fails pipeline below target |
+| R9 unit tests ≥80% | `tests/`, `pytest.ini` | 55 passed; 99% core coverage; `--cov-fail-under=80` fails pipeline below target |
 | R10 required layout | root `data/`, `engine/`, `api/`, `tests/`, `scripts/` | file tree in README; no nested day folder |
 | R11 deliverables | code, README, SPEC, reports, Postman, demo, ZIP | `skillforge-recommendation-system.zip` rebuilt and extracted tests pass |
-| R12 stretch goals | cache, auth, Docker, metrics, A/B, KG, real-time feedback, dashboard, cloud notes | README + tests + demo screenshots |
+| R12 stretch goals | cache, auth, Docker, metrics, A/B, KG, real-time feedback, editorial workspace frontend, cloud notes | README + tests + static-asset test + Playwright QA + demo screenshots |
 
 ---
 
@@ -374,7 +429,8 @@ latency quantiles (mean/P50/P95/P99/max), per-endpoint stats and error rate avai
    pytest --cov=data --cov=engine --cov=api --cov-report=term-missing
    pytest --cov=data --cov=engine --cov=api --cov-fail-under=80
    ```
-   Current: **54 passed**, core coverage **99%** (`api` 98–100%, `data` 99–100%, `engine` 96–100%).
+   Current: **55 passed**, core coverage **99%** (`api` 98–100%, `data` 99–100%, `engine` 96–100%;
+   2,333 statements, 30 missed).
 2. **Offline evaluation**
    ```bash
    python scripts/evaluate.py
@@ -394,22 +450,33 @@ latency quantiles (mean/P50/P95/P99/max), per-endpoint stats and error rate avai
    uvicorn api.app:app --port 8000
    bash demo/demo.sh
    ```
-5. **Docker config validation**
+5. **Frontend verification**
+   With the server running, exercise all five views, resource drawer feedback, learner switching,
+   onboarding creation, command palette, settings/API-key reconnect, theme persistence and the API
+   console on desktop (1440×1000) and mobile (390×844), in light and dark themes, watching for
+   console errors, failed requests and horizontal overflow. `pytest` also asserts all static
+   assets return `200`.
+6. **Docker config validation**
    ```bash
    docker compose config
    ```
-6. **ZIP verification**
+7. **ZIP verification**
    Extract the archive to a temp directory and run the test suite there.
 
 ---
 
 ## 8. Deliverables Inventory
 
-- Code: `data/`, `engine/`, `api/` (incl. dashboard `api/static/index.html`), `scripts/`.
+- Code: `data/`, `engine/`, `api/`, `scripts/`.
+- Frontend workspace: `api/static/{index.html,favicon.svg}`, `api/static/css/app.css`,
+  `api/static/js/{app,api,views,charts,covers,domain,icons}.js`, `api/static/fonts/*.woff2` with
+  `LICENSE.md`.
 - Tests: `tests/{conftest,test_data,test_engine,test_api}.py`, `pytest.ini`.
 - Required docs/reports: `README.md`, `SPEC.md`, `evaluation_report.md`,
   `load_test_report.md`, `postman_collection.json`, `requirements.txt`.
-- Demo: `demo/DEMO_SCRIPT.md`, `demo/demo.sh`, `demo/screenshots/` (6 PNGs).
+- Demo: `demo/DEMO_SCRIPT.md`, `demo/demo.sh`, `demo/screenshots/` (12 PNGs: dashboard,
+  drawer, library, skill-map, experiments, experiments-metrics, api-console, onboarding,
+  cold-start, discover-dark, mobile-discover and api-docs).
 - Deployment: `Dockerfile`, `docker-compose.yml`, `.dockerignore`, `.env.example`.
 - Submission archive: `skillforge-recommendation-system.zip`.
 
@@ -428,7 +495,7 @@ pipeline. Mapping for completeness:
 | 3. Embeddings / vector store | Not required; current similarity is sparse cosine over skill/user-item vectors. Vector embeddings + ANN are listed as future work |
 | 4. Retrieval / ranking | Core recommender: multi-channel candidate recall + hybrid scoring + MMR replaces document retrieval |
 | 5. LLM generation | Not applicable; explanations are template-generated from component scores and KG paths |
-| 6. UI / API | Delivered: FastAPI (compat + versioned API) and zero-dependency dashboard |
+| 6. UI / API | Delivered: FastAPI (compat + versioned API) and self-hosted editorial workspace (no CDN or build step) |
 | 7. Testing & deployment | Delivered: pytest/cov, evaluation, load test, Docker, cloud notes |
 
 ---

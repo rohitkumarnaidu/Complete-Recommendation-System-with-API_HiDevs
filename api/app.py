@@ -22,6 +22,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Path as PathParam, Query, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
@@ -334,7 +335,11 @@ def _register_routes(app: FastAPI) -> None:
     # ------------------------------------------------------------ system/public
     @app.get("/", include_in_schema=False)
     def dashboard() -> FileResponse:
-        return FileResponse(STATIC_DIR / "index.html", media_type="text/html")
+        return FileResponse(
+            STATIC_DIR / "index.html",
+            media_type="text/html",
+            headers={"Cache-Control": "no-cache"},
+        )
 
     @app.get("/health", response_model=HealthResponse, tags=["system"], summary="Liveness and database check")
     def health(request: Request) -> dict[str, Any]:
@@ -597,6 +602,8 @@ def create_app(
     _register_middleware(app)
     _register_exception_handlers(app)
     _register_routes(app)
+    if STATIC_DIR.is_dir():
+        app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
     if setup_now:
         _ensure_storage(app)

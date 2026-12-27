@@ -3,7 +3,7 @@
 A production-style capstone recommender for a career-skills learning platform called **SkillForge**.
 It combines content-based matching, collaborative filtering, item similarity, a skill knowledge
 graph and popularity fallbacks into a cached hybrid ranking engine, exposed through an
-authenticated FastAPI service with an interactive dashboard, real-time feedback, A/B testing,
+authenticated FastAPI service with a self-hosted editorial workspace, real-time feedback, A/B testing,
 request tracing, performance metrics, Docker packaging and an offline/online evaluation suite.
 
 Everything lives at the repository root — there is no nested capstone directory. See
@@ -47,7 +47,7 @@ traceability, and the generated [`evaluation_report.md`](evaluation_report.md) a
 | REST API (≥3 endpoints) | 14 protected `/api/v1/*` endpoints plus the 4 public assignment endpoints (`GET /recommend/{user_id}`, `POST /feedback`, `GET /health`, `GET /metrics`), dashboard and docs |
 | Cold-start handling | Anonymous popularity fallback, onboarding profile ranking (`strategy=cold_start_profile`), cold learners with zero interactions |
 | Feedback recording | `POST /feedback` (public) and `POST /api/v1/feedback` accept canonical or assignment field names, persist events, update `user_skills` + `desired_skills` in real time and bust caches |
-| Unit tests ≥80% coverage | 54 tests; **99% line coverage** on core logic (`data/`, `engine/`, `api/`); `--cov-fail-under=80` passes |
+| Unit tests ≥80% coverage | 55 tests; **99% line coverage** on core logic (`data/`, `engine/`, `api/`; 2,333 statements, 30 missed); `--cov-fail-under=80` passes |
 | Evaluation report | `evaluation_report.md` with Precision@5/10, Recall@5/10, NDCG@5/10, MAP, HitRate, Coverage, Diversity, Novelty, latency, cold-start, baselines and online A/B |
 | Performance / load test | `scripts/load_test.py` simulates **10 concurrent users**; `load_test_report.md` latest run shows P95 **25.9 ms** (warm cache) and **128.0 ms** (cache bypass), both <200 ms with 0 errors |
 | Caching layer | Thread-safe in-memory TTL + LRU response cache (`engine/cache.py`) plus cached catalog snapshot/similarity with TTL and invalidation |
@@ -59,7 +59,7 @@ traceability, and the generated [`evaluation_report.md`](evaluation_report.md) a
 | Stretch: A/B testing | Deterministic SHA-256 assignment, legacy popularity control vs hybrid treatment, offline + online summaries |
 | Stretch: skill knowledge graph | Derived from prerequisites + content co-occurrence; APIs for graph, learning paths, related skills; used for recall/explanation |
 | Stretch: real-time personalization | Feedback immediately updates skill interest/proficiency, adds desired skills and invalidates user/similar caches + catalog snapshot |
-| Stretch: frontend dashboard | Zero-dependency dark dashboard at `/` (`api/static/index.html`) with recommendations, feedback, KG, A/B and metrics |
+| Stretch: frontend workspace | Self-hosted editorial workspace at `/` (`api/static/`: HTML + CSS + ES modules, no build step or CDN) with Discover, Library, Skill map, Experiments and API console; light/dark themes, command palette, onboarding modal, learner switcher, resource drawer, toasts and responsive mobile layout |
 | Stretch: cloud deployment | Deployment notes for Render/Heroku/Fly/Railway and Docker hosts (see below) |
 | Deliverables | Code, `README.md`, `SPEC.md`, `evaluation_report.md`, `load_test_report.md`, `postman_collection.json`, `demo/` script + screenshots, ZIP artifact |
 
@@ -410,7 +410,19 @@ and full pipeline recomputation on bypass.
 │   ├── observability.py       # MetricsCollector, trace IDs, structured request logs
 │   ├── schemas.py             # Pydantic v2 request/response schemas & validation
 │   └── static/
-│       └── index.html         # Zero-dependency dashboard UI
+│       ├── index.html         # Workspace shell, dialogs, config boot
+│       ├── favicon.svg        # Brand mark
+│       ├── css/
+│       │   └── app.css        # Editorial design system, light/dark, responsive
+│       ├── js/
+│       │   ├── app.js         # State, hash routing, event wiring, boot
+│       │   ├── api.js         # Fetch wrapper: auth, errors, timeout, trace metadata
+│       │   ├── views.js       # View templates (Discover, Library, Skill map, …)
+│       │   ├── charts.js      # Dependency-free SVG charts, graph, statistics
+│       │   ├── covers.js      # Category-specific SVG cover art
+│       │   ├── domain.js      # Metadata, formatters, API endpoint registry
+│       │   └── icons.js       # Inline SVG icon set
+│       └── fonts/             # Self-hosted Instrument Sans/Serif + JetBrains Mono (OFL)
 ├── data/
 │   ├── database.py            # Engine/session management (SQLite pragmas, Postgres URL fix)
 │   ├── models.py              # Six SQLAlchemy models, enums, interaction weights
@@ -432,11 +444,11 @@ and full pipeline recomputation on bypass.
 │   ├── conftest.py            # In-memory seeded DB / engine / TestClient fixtures
 │   ├── test_data.py           # 12 database & repository tests
 │   ├── test_engine.py         # 19 engine/component tests
-│   └── test_api.py            # 23 API, compat, auth, validation, metrics & factory tests
+│   └── test_api.py            # 24 API, compat, auth, validation, metrics, static-asset & factory tests
 ├── demo/
 │   ├── DEMO_SCRIPT.md         # 2-minute walkthrough script
 │   ├── demo.sh                # Scripted curl demo against a running server
-│   └── screenshots/           # Dashboard & API screenshots
+│   └── screenshots/           # Workspace, API console & Swagger screenshots
 ├── SPEC.md                    # Research, analysis, plan, spec & traceability matrix
 ├── evaluation_report.md       # Generated evaluation report (K=5 and K=10)
 ├── load_test_report.md        # Generated 10-concurrent-user performance report
@@ -698,20 +710,59 @@ aggregated by `GET /metrics` and `GET /api/v1/metrics`:
 
 ## Interactive Dashboard
 
-Open <http://localhost:8000/> after starting the server. The single-file dashboard
-(`api/static/index.html`, no CDN or build tooling) provides:
+Open <http://localhost:8000/> after starting the server. The workspace is a self-hosted editorial
+application (`api/static/`: HTML shell + CSS + native ES modules — no build step, no CDN, no runtime
+dependencies). It connects with `dev-api-key` by default and stores the API key, theme and active
+learner in `localStorage`.
 
-- API-key field (stored in `localStorage`), connection status and toast notifications
-- Learner selector + **New visitor** cold-start onboarding with skill chips and experience level
-- Recommendation cards with relevance score, difficulty, rating/duration, explanations, matched
-  skills, recall sources, per-component score bars and cache/variant badges
-- One-click feedback buttons (like, enroll, bookmark, 5★ rate, dislike) that re-rank immediately
-- Learner profile panel with interaction stats and top skill signals
-- Interactive SVG skill knowledge graph with clickable nodes and learning-path inspector
-- A/B experiment summary cards and live API performance table (latency, error rate, cache stats)
+### Views
 
-Screenshots from the running app are in [`demo/screenshots/`](demo/screenshots/). See
-[`demo/DEMO_SCRIPT.md`](demo/DEMO_SCRIPT.md) for a 2-minute walkthrough and
+| View | Route | What it does |
+|---|---|---|
+| **Discover** | `#/discover` | Greeting, learner context, top-pick feature card with category cover art, match score, reasons and composition bar; compact ranked shortlist with inline like/save/dismiss; learner profile rail and ranking-model weights |
+| **Library** | `#/library` | All 44 resources as cover cards with live search, category/difficulty filters and sorting; any card opens the resource drawer |
+| **Skill map** | `#/skills` | Interactive SVG knowledge graph (14 nodes, prerequisite + co-occurrence edges), prerequisite-only toggle, search highlighting, learning-path inspector and skill directory; deep links like `#/skills/machine-learning` |
+| **Experiments** | `#/experiments` | Control vs treatment cards, Wilson 95% confidence-interval chart, two-proportion z-test readout, variant weight comparison, interaction mix, assignment checker and operational metrics |
+| **API console** | `#/playground` | Grouped catalogue of 18 public and keyed endpoints, request builder (path/query params, JSON body), highlighted response viewer with status/latency/trace IDs, cURL/JavaScript/Python snippets, copy and replayable history |
+
+### Interaction & UX details
+
+- **Resource drawer** — slide-over with cover art, metadata, matched skills, "Why it surfaced"
+  reasons, score composition that reconciles weighted component signals with any negative-feedback
+  penalty, similar items, feedback buttons (like, save, start, complete, not interested, skip) and
+  a 5-star rating control. Feedback writes immediately and re-ranks picks.
+- **Learner switcher & onboarding** — searchable popover over the seeded learners plus a 3-step
+  **New learner** modal (profile → goals → review) that creates a real user via `POST /api/v1/users`
+  and shows cold-start picks. Opens automatically only when the database has no users.
+- **Command palette** — `⌘K` / `Ctrl+K` or `/` opens global search for views, skills, resources and
+  actions; arrow keys navigate, `Enter` runs, `Esc` closes.
+- **Themes & settings** — full light/dark themes (persisted, initial theme follows system
+  preference); settings popover reveals/edits the API key, tests the connection against `/health`
+  and explains keyed routes.
+- **Resilience** — loading skeletons, empty states, inline error states with retry, toast
+  notifications, request timeouts and normalized API errors; cache/variant badges and trace IDs are
+  surfaced in the UI.
+- **Accessibility & responsiveness** — native `<dialog>` modal and focus trapping in overlays,
+  focus-visible rings, skip link, `aria-*` labels, reduced-motion support, and an off-canvas sidebar
+  with scrim below 960px; verified on desktop (1440 px) and mobile (390 px) in light and dark themes.
+- **Self-hosted typography** — Instrument Sans (UI), Instrument Serif (display) and JetBrains Mono
+  (data/code) are bundled as `woff2` in `api/static/fonts/` under the SIL Open Font License
+  (see `api/static/fonts/LICENSE.md`). FastAPI mounts `/static` and serves `/` with
+  `Cache-Control: no-cache`.
+
+### Frontend architecture
+
+`api/static/js/app.js` owns application state, hash routing, API orchestration and delegated event
+handling. Pure renderers live in `views.js`, visuals in `charts.js` / `covers.js`, icons in
+`icons.js`, shared metadata/formatters in `domain.js`, and network concerns in `api.js`.
+All SVG visualisations (score bars, knowledge graph, confidence intervals, weight bars, cover art)
+and statistics (Wilson intervals, two-proportion z-test) are computed in the browser with no chart
+library. `tests/test_api.py::test_dashboard_static_assets_are_self_hosted` asserts the HTML, CSS,
+every JS module, favicon and bundled fonts are served correctly.
+
+Screenshots from the running app are in [`demo/screenshots/`](demo/screenshots/) — Discover, resource
+drawer, Library, Skill map, Experiments, API console, onboarding, cold-start, dark theme, mobile and
+Swagger UI. See [`demo/DEMO_SCRIPT.md`](demo/DEMO_SCRIPT.md) for a 2-minute walkthrough and
 [`demo/demo.sh`](demo/demo.sh) for a scripted API demo.
 
 ---
@@ -729,8 +780,8 @@ pytest --cov=data --cov=engine --cov=api --cov-fail-under=80
 python scripts/load_test.py
 ```
 
-Current result: **54 passed**, **99% line coverage** across core logic (`data/`, `engine/`, `api/`;
-2,330 statements, 30 missed). Module breakdown: `data` 99–100%, `engine` 96–100%, `api` 98–100%.
+Current result: **55 passed**, **99% line coverage** across core logic (`data/`, `engine/`, `api/`;
+2,333 statements, 30 missed). Module breakdown: `data` 99–100%, `engine` 96–100%, `api` 98–100%.
 
 What is covered:
 
@@ -744,8 +795,8 @@ What is covered:
 - **`tests/test_api.py`** — public endpoints, public assignment-compatible `/recommend/{user_id}`,
   `/feedback` with `content_id`/`type`/`rating` aliases and `/metrics`, API key/Bearer auth, tracing
   headers, GET/POST recommendations, feedback, users, catalog, similar items, KG/path, experiments,
-  metrics/cache, consistent error envelopes, 400/401/404/405/409/422/500 handling, app
-  factory/auto-seed/env config, observability helpers.
+  metrics/cache, self-hosted dashboard static assets, consistent error envelopes,
+  400/401/404/405/409/422/500 handling, app factory/auto-seed/env config, observability helpers.
 
 Performance validation is separate from the unit suite: [`load_test_report.md`](load_test_report.md)
 and [`scripts/load_test.py`](scripts/load_test.py) cover 10 concurrent users on the public
@@ -793,11 +844,11 @@ curl -H "X-API-Key: dev-api-key" "http://localhost:8000/api/v1/recommendations/1
   "Compatibility (public — assignment endpoints)" (`/recommend/{user_id}`, `/feedback` with
   `content_id`/`type`/`rating`, `/metrics`) and versioned resources.
 - **`SPEC.md`** — research, analysis, plan, technical specification and requirement traceability.
-- **`demo/DEMO_SCRIPT.md`** — timed 2-minute demo flow (dashboard → cold start → feedback →
-  knowledge graph → A/B & metrics → tests/evaluation/load test).
+- **`demo/DEMO_SCRIPT.md`** — timed 2-minute demo flow (Discover → drawer/feedback → Library →
+  Skill map → cold start → experiments/metrics → API console → tests/evaluation/load test).
 - **`demo/demo.sh`** — runnable curl walkthrough (`bash demo/demo.sh`, optionally `BASE=... API_KEY=...`).
-- **`demo/screenshots/`** — dashboard, recommendations, knowledge graph, metrics and API docs
-  captures.
+- **`demo/screenshots/`** — Discover, resource drawer, Library, Skill map, Experiments, operational
+  metrics, API console, onboarding, cold-start, dark-theme, mobile and Swagger UI captures.
 
 Quick demo commands:
 

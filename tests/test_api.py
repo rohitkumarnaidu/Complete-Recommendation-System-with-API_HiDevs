@@ -65,6 +65,36 @@ def test_public_health_dashboard_docs_and_openapi(client):
     assert "content_id" in schemas["FeedbackResponse"]["properties"]
 
 
+def test_dashboard_static_assets_are_self_hosted(client):
+    dashboard = client.get("/")
+    assert dashboard.status_code == 200
+    assert "no-cache" in dashboard.headers.get("cache-control", "")
+
+    css = client.get("/static/css/app.css")
+    assert css.status_code == 200
+    assert css.headers["content-type"].startswith("text/css")
+    assert "--font-serif" in css.text and "@font-face" in css.text
+
+    app_js = client.get("/static/js/app.js")
+    assert app_js.status_code == 200
+    assert "javascript" in app_js.headers["content-type"]
+
+    for module in ("api", "charts", "covers", "domain", "icons", "views"):
+        response = client.get(f"/static/js/{module}.js")
+        assert response.status_code == 200, module
+        assert "javascript" in response.headers["content-type"]
+
+    for asset in (
+        "/static/favicon.svg",
+        "/static/fonts/InstrumentSans-Variable.woff2",
+        "/static/fonts/InstrumentSerif-Regular.woff2",
+        "/static/fonts/JetBrainsMono-Variable.woff2",
+    ):
+        response = client.get(asset)
+        assert response.status_code == 200, asset
+        assert response.content
+
+
 def test_api_key_authentication_variants_and_error_envelope(client):
     missing = client.get(f"{API}/users")
     assert missing.status_code == 401
