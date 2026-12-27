@@ -415,9 +415,9 @@ and responsive rules. FastAPI mounts `/static` and serves `/` with `Cache-Contro
 | R6 dataset | `scripts/seed_data.py` | seed/idempotency tests; report metadata |
 | R7 evaluation report | `scripts/evaluate.py`, `engine/evaluator.py`, `evaluation_report.md` | K=5/K=10 tables, baselines, cold start, latency; CLI prints K=5 explicitly |
 | R8 performance + load test | `scripts/load_test.py`, `load_test_report.md`, snapshot/similarity caches | 10 concurrent users, P95 <200 ms both warm and bypass, 0 errors |
-| R9 unit tests ≥80% | `tests/`, `pytest.ini` | 55 passed; 99% core coverage; `--cov-fail-under=80` fails pipeline below target |
+| R9 unit tests ≥80% | `tests/`, `pytest.ini`, `.github/workflows/ci.yml` | 55 passed; 99% core coverage; CI enforces `--cov-fail-under=80` on Python 3.12 and 3.14 |
 | R10 required layout | root `data/`, `engine/`, `api/`, `tests/`, `scripts/` | file tree in README; no nested day folder |
-| R11 deliverables | code, README, SPEC, reports, Postman, demo, ZIP | `skillforge-recommendation-system.zip` rebuilt and extracted tests pass |
+| R11 deliverables | code, README, SPEC, reports, Postman, demo, CI workflows, ZIP | `skillforge-recommendation-system.zip` rebuilt and extracted tests pass; `.github/workflows/ci.yml` covers tests, static checks, eval gates and Docker smoke test |
 | R12 stretch goals | cache, auth, Docker, metrics, A/B, KG, real-time feedback, editorial workspace frontend, cloud notes | README + tests + static-asset test + Playwright QA + demo screenshots |
 
 ---
@@ -460,7 +460,16 @@ and responsive rules. FastAPI mounts `/static` and serves `/` with `Cache-Contro
    ```bash
    docker compose config
    ```
-7. **ZIP verification**
+7. **CI (GitHub Actions)**
+   `.github/workflows/ci.yml` runs on pushes/PRs to `main` and manual dispatch: a Python
+   3.12/3.14 test matrix with the coverage gate and coverage artifact, static checks
+   (`compileall`, `node --check` on frontend modules, JSON/shell/Compose validation, self-hosted
+   asset audit), a deterministic offline-evaluation regression job (treatment > control >
+   popularity at K=5, treatment > cold start, real-time feedback removal), and a Docker
+   Buildx build + Compose config + container smoke test covering `/health`, `/`, static assets,
+   `/docs`, `/openapi.json`, public `/recommend/1` and keyed `/api/v1/recommendations/1`.
+   `.github/dependabot.yml` opens grouped weekly pip, GitHub Actions and Docker update PRs.
+8. **ZIP verification**
    Extract the archive to a temp directory and run the test suite there.
 
 ---
@@ -477,7 +486,8 @@ and responsive rules. FastAPI mounts `/static` and serves `/` with `Cache-Contro
 - Demo: `demo/DEMO_SCRIPT.md`, `demo/demo.sh`, `demo/screenshots/` (12 PNGs: dashboard,
   drawer, library, skill-map, experiments, experiments-metrics, api-console, onboarding,
   cold-start, discover-dark, mobile-discover and api-docs).
-- Deployment: `Dockerfile`, `docker-compose.yml`, `.dockerignore`, `.env.example`.
+- Deployment & CI: `Dockerfile`, `docker-compose.yml`, `.dockerignore`, `.env.example`,
+  `.github/workflows/ci.yml`, `.github/dependabot.yml`.
 - Submission archive: `skillforge-recommendation-system.zip`.
 
 ---

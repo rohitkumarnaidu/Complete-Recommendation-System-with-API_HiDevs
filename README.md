@@ -1,5 +1,7 @@
 # Complete Recommendation System with API — SkillForge
 
+[![CI](https://github.com/rohitkumarnaidu/Complete-Recommendation-System-with-API_HiDevs/actions/workflows/ci.yml/badge.svg)](https://github.com/rohitkumarnaidu/Complete-Recommendation-System-with-API_HiDevs/actions/workflows/ci.yml)
+
 A production-style capstone recommender for a career-skills learning platform called **SkillForge**.
 It combines content-based matching, collaborative filtering, item similarity, a skill knowledge
 graph and popularity fallbacks into a cached hybrid ranking engine, exposed through an
@@ -31,6 +33,7 @@ traceability, and the generated [`evaluation_report.md`](evaluation_report.md) a
 - [Error Handling & Observability](#error-handling--observability)
 - [Interactive Dashboard](#interactive-dashboard)
 - [Testing & Coverage](#testing--coverage)
+- [Continuous Integration](#continuous-integration)
 - [Docker](#docker)
 - [Demo Artifacts & Postman](#demo-artifacts--postman)
 - [Cloud Deployment Notes](#cloud-deployment-notes)
@@ -404,6 +407,9 @@ and full pipeline recomputation on bypass.
 
 ```
 .
+├── .github/
+│   ├── workflows/ci.yml       # CI: test matrix, static checks, eval gates, Docker smoke test
+│   └── dependabot.yml         # Weekly grouped updates for pip, Actions and Docker
 ├── api/
 │   ├── __init__.py
 │   ├── app.py                 # FastAPI app factory, routes, middleware, exception handlers
@@ -801,6 +807,25 @@ What is covered:
 Performance validation is separate from the unit suite: [`load_test_report.md`](load_test_report.md)
 and [`scripts/load_test.py`](scripts/load_test.py) cover 10 concurrent users on the public
 recommendation endpoint in both warm-cache and `refresh=true` (full pipeline) modes.
+
+---
+
+## Continuous Integration
+
+GitHub Actions runs [`.github/workflows/ci.yml`](.github/workflows/ci.yml) on every push and pull
+request targeting `main` (and on manual dispatch), with concurrency cancellation for superseded runs
+and least-privilege `contents: read` permissions.
+
+| Job | What it verifies |
+|---|---|
+| **Tests (Python 3.12, 3.14)** | Installs `requirements.txt`, runs `pip check`, executes the full pytest suite with coverage on `data/`, `engine/`, `api/` and `--cov-fail-under=80`, and uploads `coverage.xml` as an artifact |
+| **Static checks** | Byte-compiles Python, runs `node --check` on every frontend ES module, validates `postman_collection.json`, `demo/demo.sh` and `docker compose config`, and asserts `index.html`/`app.css` load only bundled `/static` assets with all fonts present |
+| **Offline evaluation regression** | Runs `scripts/evaluate.py` deterministically (seed 42) and asserts treatment beats control and the popularity baseline on Precision/Recall/NDCG@5, treatment beats cold start at NDCG@5, and feedback removes the interacted item |
+| **Docker build & smoke test** | Builds the image with Buildx + GHA layer cache, validates `docker compose config`, boots the container, waits for `/health`, then checks dashboard HTML, static CSS/JS/favicon, `/docs`, `/openapi.json`, public `/recommend/1` and keyed `/api/v1/recommendations/1` |
+
+[`.github/dependabot.yml`](.github/dependabot.yml) opens grouped weekly update PRs for Python
+packages, GitHub Actions and the Docker base image. Every CI step maps to a local command in
+[Testing & Coverage](#testing--coverage) and [Docker](#docker).
 
 ---
 

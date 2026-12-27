@@ -1,0 +1,246 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHONUNBUFFERED: "1"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  test:
+    name: Tests (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.14"]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip check
+
+      - name: Run test suite with coverage gate
+        run: |
+          python -m pytest \
+            --cov=data --cov=engine --cov=api \
+            --cov-report=term-missing \
+            --cov-report=xml \
+            --cov-fail-under=80
+
+      - name: Upload coverage report
+        if: matrix.python-version == '3.12'
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-xml
+          path: coverage.xml
+          if-no-files-found: error
+          retention-days: 14
+
+  static-checks:
+    name: Static checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Byte-compile Python sources
+        run: python -m compileall -q api data engine scripts tests
+
+      - name: Syntax-check frontend ES modules
+        run: |
+          for file in api/static/js/*.js; do
+            node --check "$file"
+          done
+
+      - name: Validate JSON, shell script and Compose file
+        run: |
+          python -m json.tool postman_collection.json > /dev/null
+          bash -n demo/demo.sh
+          docker compose config --quiet
+
+      - name: Verify self-hosted frontend assets
+        run: |
+          python - <<'PY'
+          import re
+          from html.parser import HTMLParser
+          from pathlib import Path
+
+          root = Path("api")
+          html = (root / "static/index.html").read_text(encoding="utf-8")
+
+          class Assets(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.refs = []
+
+              def handle_starttag(self, tag, attrs):
+                  for key, value in attrs:
+                      if key in {"src", "href"} and value:
+                          self.refs.append(value)
+
+          parser = Assets()
+          parser.feed(html)
+          if re.search(r'(?:src|href)=["\']https?://', html):
+              raise SystemExit("index.html must not load external scripts or styles")
+          static_refs = [ref.split("?", 1)[0] for ref in parser.refs if ref.startswith("/static/")]
+          if not static_refs:
+              raise SystemExit("index.html references no /static assets")
+          missing = [ref for ref in static_refs if not (root / ref.lstrip("/")).is_file()]
+          if missing:
+              raise SystemExit(f"Missing static assets: {missing}")
+          css = (root / "static/css/app.css").read_text(encoding="utf-8")
+          if re.search(r"(?:@import\s+|url\(\s*)['\"]?https?://", css):
+              raise SystemExit("app.css must not load external resources")
+          fonts = list((root / "static/fonts").glob("*.woff2"))
+          if len(fonts) < 5:
+              raise SystemExit("Bundled woff2 fonts are missing")
+          print(f"Verified {len(static_refs)} static assets and {len(fonts)} bundled fonts")
+          PY
+
+  evaluation:
+    name: Offline evaluation regression
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Run deterministic offline evaluation
+        run: |
+          python scripts/evaluate.py \
+            --output /tmp/evaluation_report.md \
+            --json-output /tmp/evaluation.json
+
+      - name: Verify ranking quality gates at K=5
+        run: |
+          python - <<'PY'
+          import json
+
+          with open("/tmp/evaluation.json", encoding="utf-8") as handle:
+              summary = json.load(handle)
+
+          treatment = summary["variants"]["treatment"]["ranking"]["5"]
+          control = summary["variants"]["control"]["ranking"]["5"]
+          baseline = summary["baseline"]["ranking"]["5"]
+          cold = summary["cold_start"]["ranking"]["5"]
+
+          for metric in ("precision", "recall", "ndcg"):
+              assert treatment[metric] > control[metric], (
+                  f"treatment {metric} {treatment[metric]} did not beat control {control[metric]}"
+              )
+              assert control[metric] > baseline[metric], (
+                  f"control {metric} {control[metric]} did not beat popularity baseline {baseline[metric]}"
+              )
+          assert treatment["ndcg"] > cold["ndcg"], "treatment must beat cold-start at NDCG@5"
+          assert summary["operational"]["realtime_removed"] is True, "feedback did not remove the interacted item"
+          print("Evaluation gates passed:", {k: round(treatment[k], 4) for k in ("precision", "recall", "ndcg")})
+          PY
+
+  docker:
+    name: Docker build & smoke test
+    runs-on: ubuntu-latest
+    needs: [test, static-checks]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build container image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          load: true
+          tags: skillforge:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Validate Compose configuration
+        run: docker compose config --quiet
+
+      - name: Run container smoke test
+        run: |
+          set -euo pipefail
+          docker run -d --name skillforge-ci -p 8000:8000 skillforge:ci
+          cleanup() {
+            docker logs skillforge-ci || true
+            docker rm -f skillforge-ci >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          ready=0
+          for _ in $(seq 1 45); do
+            if curl -fsS http://127.0.0.1:8000/health >/dev/null 2>&1; then
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "$ready" -ne 1 ]; then
+            echo "Container did not become healthy in time" >&2
+            exit 1
+          fi
+
+          curl -fsS http://127.0.0.1:8000/health | python -c '
+          import json, sys
+          payload = json.load(sys.stdin)
+          assert payload["status"] == "healthy", payload
+          assert payload["database"] == "connected", payload
+          '
+          html="$(curl -fsS http://127.0.0.1:8000/)"
+          grep -q "SkillForge" <<<"$html"
+          grep -q "/api/v1/recommendations" <<<"$html"
+          for asset in /static/css/app.css /static/js/app.js /static/favicon.svg /docs /openapi.json; do
+            curl -fsS -o /dev/null "http://127.0.0.1:8000${asset}"
+          done
+          curl -fsS "http://127.0.0.1:8000/recommend/1?limit=3" | python -c '
+          import json, sys
+          payload = json.load(sys.stdin)
+          assert len(payload["recommendations"]) == 3, payload
+          '
+          curl -fsS -H "X-API-Key: dev-api-key" "http://127.0.0.1:8000/api/v1/recommendations/1?k=3" | python -c '
+          import json, sys
+          payload = json.load(sys.stdin)
+          assert len(payload["recommendations"]) == 3, payload
+          '
+          echo "Container smoke test passed"
