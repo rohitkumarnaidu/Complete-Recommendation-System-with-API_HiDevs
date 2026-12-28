@@ -120,10 +120,20 @@ export function initials(name) {
   return letters.toUpperCase();
 }
 
+const ACRONYMS = new Map(
+  ["sql", "ai", "ml", "api", "css", "html", "nlp", "llm", "ui", "ux", "ci", "cd", "aws", "json", "rest", "http", "https", "ssr", "seo"].map(
+    (term) => [term, term.toUpperCase()],
+  ),
+);
+
 export function titleCase(value) {
   return String(value || "")
     .replace(/[_-]+/g, " ")
-    .replace(/\b\w/g, (char) => char.toUpperCase());
+    .replace(/\b\w+/g, (word) => {
+      const lower = word.toLowerCase();
+      if (ACRONYMS.has(lower)) return ACRONYMS.get(lower);
+      return lower.charAt(0).toUpperCase() + lower.slice(1);
+    });
 }
 
 export function skillLabel(value) {
@@ -410,7 +420,18 @@ export const API_ENDPOINTS = [
     method: "GET",
     path: "/api/v1/experiments",
     auth: true,
-    description: "Online A/B summary and variant ranking configuration.",
+    description: "Online A/B summary, learner participation and variant ranking configuration.",
+    query: {},
+    body: null,
+  },
+  {
+    id: "evaluation",
+    group: "Experiments",
+    name: "Offline evaluation",
+    method: "GET",
+    path: "/api/v1/evaluation",
+    auth: true,
+    description: "Offline Precision@5, Recall@5 and NDCG@5 for treatment, control and baselines.",
     query: {},
     body: null,
   },

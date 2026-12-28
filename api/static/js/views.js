@@ -517,11 +517,21 @@ function libraryFiltered(state) {
 
 export function librarySummaryMarkup(state) {
   const items = libraryFiltered(state);
-  const total = (state.items || []).length;
+  const allItems = state.items || [];
+  const total = allItems.length;
+  const stats = state.itemsStats || {};
+  const catalogueCount = Number(stats.count ?? total);
+  const averageMinutes = Number(
+    stats.average_duration_minutes ??
+      (total ? allItems.reduce((sum, item) => sum + (Number(item.duration_minutes) || 0), 0) / total : 0),
+  );
+  const latestUpdatedAt = stats.latest_updated_at || null;
+  const averageLabel = averageMinutes > 0 ? `${formatDuration(Math.round(averageMinutes))} average` : "duration unavailable";
+  const updatedLabel = latestUpdatedAt ? `latest update ${formatDateTime(latestUpdatedAt)}` : "updated date unavailable";
   const lib = state.library || {};
   const dirty = Boolean(lib.q) || (lib.category && lib.category !== "All") || (lib.difficulty && lib.difficulty !== "All");
   return `<span>Showing <strong>${items.length}</strong> of ${total} resources${lib.category && lib.category !== "All" ? ` in <strong>${esc(lib.category)}</strong>` : ""}</span>
-    <span class="head-meta-item">${icon("clock", 14)} 4–5 hours average · updated catalogue
+    <span class="head-meta-item">${icon("clock", 14)} ${esc(averageLabel)} · ${formatNumber(catalogueCount)} resources · ${esc(updatedLabel)}
     ${dirty ? `<button class="link-btn" type="button" data-action="library-clear" style="margin-left:8px">Clear filters</button>` : ""}</span>`;
 }
 
@@ -897,6 +907,13 @@ function assignmentResultMarkup(state) {
   </div>`;
 }
 
+export function metricsSnapshotLabel(state) {
+  const metrics = state.metrics;
+  if (!metrics) return "Auto-refreshes every 15s";
+  const snapshot = metrics.snapshot_at ? formatDateTime(metrics.snapshot_at) : "just now";
+  return `Snapshot ${snapshot} · auto-refreshes every 15s`;
+}
+
 export function metricsSectionMarkup(state) {
   if (state.flags.metricsLoading && !state.metrics) {
     return `<div class="ops-grid">${Array.from({ length: 4 }, () => '<div class="skeleton" style="height:108px;border-radius:13px"></div>').join("")}</div>
@@ -948,7 +965,7 @@ export function metricsSectionMarkup(state) {
       <div class="metric-tile">
         <div class="metric-tile-label"><span>Error rate</span><span class="chip ${errorTone === "bad" ? "is-amber" : "is-green"}" style="font-size:8px;padding:2px 5px">${Number(req.errors) || 0} errors</span></div>
         <div class="metric-tile-value">${formatPct(req.error_rate)}</div>
-        <p class="metric-tile-sub">${formatPct(req.error_rate)} of ${formatNumber(req.total)} responses · includes 4xx</p>
+        <p class="metric-tile-sub">${formatPct(req.error_rate)} of ${formatNumber(req.total)} registered responses · unmatched 404s excluded (${formatNumber(m.unmatched_404_total || 0)})</p>
       </div>
     </div>
 
@@ -992,9 +1009,42 @@ export function metricsSectionMarkup(state) {
             </tbody>
           </table>
         </div>
-        <p class="field-hint" style="margin-top:11px">Error counts include expected client-side 4xx responses (for example scanners probing missing routes), not only server faults. Application ${esc(m.application?.name || "SkillForge API")} v${esc(m.application?.version || "1.0.0")} · Python ${esc(m.application?.python_version || "")}.</p>
+        <p class="field-hint" style="margin-top:11px">Error counts cover registered routes (including matched 404s and 4xx validation failures) but exclude unknown-route probes. ${formatNumber(m.unmatched_404_total || 0)} unmatched 404${Number(m.unmatched_404_total) === 1 ? "" : "s"} tracked separately. Application ${esc(m.application?.name || "SkillForge API")} v${esc(m.application?.version || "1.0.0")} · Python ${esc(m.application?.python_version || "")} · <span id="metricsSnapshotFoot">${esc(metricsSnapshotLabel(state))}</span>.</p>
       </div>
     </div>`;
+}
+
+function offlineEvaluationMarkup(state) {
+  if (state.flags.evaluationLoading && !state.evaluation) {
+    return `<div class="eval-grid">${Array.from({ length: 3 }, () => '<div class="skeleton" style="height:148px;border-radius:13px"></div>').join("")}</div>`;
+  }
+  const ev = state.evaluation;
+  if (!ev) {
+    return `<div class="card card-pad"><div class="insight-banner">
+      ${icon("alertTriangle", 16)}
+      <div><strong>Offline metrics unavailable.</strong> ${esc(state.errors.evaluation?.message || "The evaluation endpoint did not respond.")} <button class="link-btn" type="button" data-action="refresh-experiments">Retry</button></div>
+    </div></div>`;
+  }
+  const variants = ev.variants || {};
+  const treatment = variants.treatment || {};
+  const control = variants.control || {};
+  const baseline = variants.popularity_baseline || {};
+  const tiles = [
+    ["Precision@5", Number(ev.precision_at_5 ?? treatment.precision_at_5 ?? 0), Number(control.precision_at_5 || 0), Number(baseline.precision_at_5 || 0), "Relevant items in the top 5"],
+    ["Recall@5", Number(ev.recall_at_5 ?? treatment.recall_at_5 ?? 0), Number(control.recall_at_5 || 0), Number(baseline.recall_at_5 || 0), "Held-out positives recovered"],
+    ["NDCG@5", Number(ev.ndcg_at_5 ?? treatment.ndcg_at_5 ?? 0), Number(control.ndcg_at_5 || 0), Number(baseline.ndcg_at_5 || 0), "Rank-weighted top-5 quality"],
+  ].map(([label, value, controlValue, baselineValue, hint]) => {
+    const delta = value - controlValue;
+    return `<article class="metric-tile eval-tile">
+      <div class="metric-tile-label"><span>${esc(label)}</span>${icon("target", 15)}</div>
+      <div class="metric-tile-value">${value.toFixed(4)}</div>
+      <p class="metric-tile-sub">${esc(hint)} · ${formatPct(value)} treatment</p>
+      <p class="eval-compare">Control <b>${controlValue.toFixed(4)}</b> · baseline <b>${baselineValue.toFixed(4)}</b> · lift <b>${delta >= 0 ? "+" : ""}${delta.toFixed(4)}</b></p>
+    </article>`;
+  }).join("");
+  const generated = ev.generated_at ? formatDateTime(ev.generated_at) : null;
+  return `<div class="eval-grid">${tiles}</div>
+    <p class="field-hint" style="margin:-6px 0 18px">Treatment ranker at K=5 across ${formatNumber(ev.users_evaluated || 0)} held-out learners (seed ${esc(ev.seed ?? 42)}) · source <code>${esc(ev.source || "evaluation_metrics.json")}</code>${generated ? ` · generated ${esc(generated)}` : ""}. ${esc(ev.methodology || "")}</p>`;
 }
 
 export function experimentsView(state) {
@@ -1024,6 +1074,28 @@ export function experimentsView(state) {
     : "Both variants need events before a two-proportion test can run.";
 
   const configs = exp.variants_config || {};
+  const participation = exp.participation || {};
+  const totalLearners = Number(
+    participation.total_learners ?? ((control?.users || 0) + (treatment?.users || 0)),
+  );
+  const participatingLearners = Number(
+    participation.participating_learners ?? ((control?.users || 0) + (treatment?.users || 0)),
+  );
+  const excludedLearners = Number(
+    participation.excluded_learners ?? Math.max(0, totalLearners - participatingLearners),
+  );
+  const excludedReasons = participation.excluded_reasons || {};
+  const exclusionParts = [];
+  if (Number(excludedReasons.no_feedback) > 0) {
+    exclusionParts.push(`${excludedReasons.no_feedback} with 0 feedback events (cold-start)`);
+  }
+  if (Number(excludedReasons.unassigned_events) > 0) {
+    exclusionParts.push(`${excludedReasons.unassigned_events} with unassigned feedback events`);
+  }
+  const exclusionSummary =
+    excludedLearners > 0
+      ? `<strong>${excludedLearners} of ${totalLearners} learners excluded.</strong> ${participatingLearners} learners have variant-assigned feedback; excluded: ${esc(exclusionParts.join("; ") || `${excludedLearners} without variant-assigned feedback`)}. Cold-start learners enter the comparison after their first feedback event.`
+      : `<strong>All ${totalLearners} learners included.</strong> ${participatingLearners} learners have variant-assigned feedback.`;
   const mixTypes = Array.from(
     new Set([...Object.keys(control?.interaction_types || {}), ...Object.keys(treatment?.interaction_types || {})]),
   ).sort((a, b) => {
@@ -1062,6 +1134,11 @@ export function experimentsView(state) {
       ${treatment ? variantCard("treatment", treatment, variants, leader) : ""}
     </div>
 
+    <div class="insight-banner" style="margin-bottom:16px" aria-label="Learner participation">
+      ${icon("users", 16)}
+      <div>${exclusionSummary}${Number(exp.unassigned_events || 0) ? ` ${formatNumber(exp.unassigned_events)} unassigned event${Number(exp.unassigned_events) === 1 ? "" : "s"} ignored in variant totals.` : ""}</div>
+    </div>
+
     <div class="experiments-grid">
       <section class="card card-pad" aria-label="Positive feedback rate with confidence intervals">
         <div class="card-head" style="padding:0;margin-bottom:14px">
@@ -1085,7 +1162,7 @@ export function experimentsView(state) {
         </div>
         <div class="insight-banner" style="margin-top:12px">
           ${icon("info", 16)}
-          <div><strong>${significant ? "Statistically significant at α = 0.05." : "Not statistically significant at α = 0.05."}</strong> ${esc(observation)} ${esc(exp.note || "Online summaries are descriptive; offline evaluation lives in evaluation_report.md.")}</div>
+          <div><strong>${significant ? "Statistically significant at α = 0.05." : "Not statistically significant at α = 0.05."}</strong> ${esc(observation)} ${esc(exp.note || "Online summaries are descriptive; offline ranking metrics are shown below.")}</div>
         </div>
       </section>
     </div>
@@ -1121,6 +1198,17 @@ export function experimentsView(state) {
         })
         .join("")}
     </div>
+
+    <div class="section-head">
+      <div>
+        <h2 class="section-title">Offline ranking quality</h2>
+        <p class="section-sub">Precision@5, Recall@5 and NDCG@5 from the deterministic leave-one-out evaluation served by <code>/api/v1/evaluation</code>.</p>
+      </div>
+      <div class="section-actions">
+        <span class="chip">${icon("target", 12)} treatment · K=5</span>
+      </div>
+    </div>
+    ${offlineEvaluationMarkup(state)}
 
     <div class="experiments-grid">
       <section class="card" aria-label="Interaction mix">
@@ -1188,7 +1276,7 @@ export function experimentsView(state) {
     <div class="section-head">
       <div>
         <h2 class="section-title">Operational metrics</h2>
-        <p class="section-sub">Latency, cache efficiency and traffic mix recorded by the API middleware since the last restart.</p>
+        <p class="section-sub">Latency, cache efficiency and traffic mix recorded by the API middleware since the last restart. <span id="metricsSnapshotMeta">${esc(metricsSnapshotLabel(state))}</span>.</p>
       </div>
       <div class="section-actions">
         <button class="btn btn-ghost btn-sm ${state.flags.metricsLoading ? "is-loading" : ""}" type="button" data-action="refresh-metrics" ${state.flags.metricsLoading ? "disabled" : ""}>
@@ -1196,7 +1284,7 @@ export function experimentsView(state) {
         </button>
       </div>
     </div>
-    ${metricsSectionMarkup(state)}
+    <div id="metricsSectionMount">${metricsSectionMarkup(state)}</div>
   </div>`;
 }
 
@@ -1221,6 +1309,16 @@ const HTTP_REASONS = {
 function statusText(code) {
   if (!code) return "";
   return HTTP_REASONS[code] || (code >= 500 ? "Server Error" : code >= 400 ? "Client Error" : "Response");
+}
+
+export function consoleDescription(state, endpoint) {
+  const c = state.console || {};
+  const method = c.method || endpoint.method;
+  const path = String(c.path ?? "").trim();
+  if (method === endpoint.method && path === endpoint.path) return endpoint.description;
+  const exact = API_ENDPOINTS.find((entry) => entry.method === method && entry.path === path);
+  if (exact) return exact.description;
+  return `Custom request — no preset matches ${method} ${path || "(empty path)"}. Path/query fields and examples still follow the ${endpoint.name} preset.`;
 }
 
 export function consoleRequestUrl(state, { absolute = false } = {}) {
@@ -1411,7 +1509,17 @@ function consoleResponseMarkup(state) {
     contentMarkup = `<pre class="code-block" tabindex="0" aria-label="${esc(activeTab)} snippet">${esc(consoleSnippet(state, activeTab))}</pre>`;
   }
   const statusLabel = status ? `${status} ${statusText(status)}` : "Network error";
-  const latency = meta.processMs != null && meta.processMs !== "" ? formatMs(meta.processMs) : meta.ms != null ? formatMs(meta.ms) : "—";
+  const legacyServerMs =
+    meta.processMs != null && meta.processMs !== "" && Number.isFinite(Number(meta.processMs))
+      ? Number(meta.processMs)
+      : null;
+  const serverMs =
+    meta.serverMs != null && Number.isFinite(Number(meta.serverMs))
+      ? Number(meta.serverMs)
+      : legacyServerMs;
+  const roundTripMs = meta.ms != null && Number.isFinite(Number(meta.ms)) ? Number(meta.ms) : null;
+  const overheadMs =
+    serverMs != null && roundTripMs != null ? Math.max(0, roundTripMs - serverMs) : null;
 
   return `<section class="card response-card" aria-label="API response">
     <div class="response-head">
@@ -1424,8 +1532,9 @@ function consoleResponseMarkup(state) {
     </div>
     <div class="response-meta">
       <span>Status <b>${esc(status || "—")}</b></span>
-      <span>Latency <b>${esc(latency)}</b></span>
-      <span>Client <b>${formatMs(meta.ms ?? 0, 0)}</b></span>
+      <span title="Server-side processing time from Server-Timing / X-Process-Time-Ms">Server <b>${serverMs != null ? formatMs(serverMs) : "—"}</b></span>
+      <span title="Browser round-trip time including connection setup and request queueing">Round-trip <b>${roundTripMs != null ? formatMs(roundTripMs, 0) : "—"}</b></span>
+      <span title="Difference between round-trip and server processing: connection, queueing and transfer">Overhead <b>${overheadMs != null ? formatMs(overheadMs, 0) : "—"}</b></span>
       <span title="${esc(meta.requestId || "")}">Request ID <b>${esc(shortId(meta.requestId))}</b></span>
       <span title="${esc(meta.traceId || "")}">Trace ID <b>${esc(shortId(meta.traceId))}</b></span>
     </div>
@@ -1513,7 +1622,7 @@ export function playgroundView(state) {
               ${icon(c.loading ? "refresh" : "send", 15)} ${c.loading ? "Sending…" : "Send request"}
             </button>
           </div>
-          <p class="request-desc">${esc(endpoint.description)}</p>
+          <p class="request-desc" id="consoleDescription">${esc(consoleDescription(state, endpoint))}</p>
 
           ${
             pathParamEntries.length

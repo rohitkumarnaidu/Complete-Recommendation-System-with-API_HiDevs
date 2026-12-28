@@ -89,6 +89,11 @@ gaps listed next.
 | No explicit research/plan/spec artifact | Deliverable clarity | Added this `SPEC.md` |
 | Docs, Postman, demo, ZIP not aligned with compatibility routes/table names | Submission consistency | Updated README, Postman collection, demo script/scripted demo and rebuilt/verified the ZIP |
 | Frontend was a single-file utility dashboard with minimal mobile, theming or exploration UX | Production-level presentation and usability | Rebuilt `api/static/` as a self-hosted editorial workspace: five hash-routed views (Discover, Library, Skill map, Experiments, API console), design system with light/dark themes, self-hosted fonts, command palette, 3-step onboarding dialog, resource drawer, toasts, skeletons and responsive mobile layout; FastAPI mounts `/static`; covered by static-asset API test and Playwright QA |
+| `GET /api/v1/users` used N+1 SQLite queries per learner for skills and event counts | Slow user directory / audit latency issue | Eager-loaded `User.skills → UserSkill.skill` via `selectinload` and added grouped `InteractionRepository.user_event_counts()`; two fixed batched queries instead of per-user queries; warm `/api/v1/users?limit=200` ~10–20 ms and `/recommend/{id}` ~3–5 ms |
+| Browser loopback latency ~450 ms looked unexplained next to fast server timing | Hard to separate server work from browser/network queueing | Middleware also emits `Server-Timing: app;dur=...`; frontend parses server timing and shows **Server** vs browser **Round-trip** / **Overhead** in sidebar health and API console. Diagnosis: the first page load opens ~10 parallel fetches over HTTP/1.1 and waits for `networkidle`, so browser connection queueing/scheduling and concurrent request contention inflate wall-clock timing; single-request server time is 1–20 ms (up to ~160 ms during the concurrent burst) and warm direct `fetch("/health")` is ~7 ms round-trip / ~3 ms server |
+| Unmatched unknown-route 404 probes (e.g. `/v1/models`) polluted API `error_rate` and endpoint stats | Misleading operational metrics | `MetricsCollector` tracks `unmatched_404_total` separately and excludes unmatched routes from registered totals/errors/latency/endpoints; matched API 404s (unknown user/item) still count as errors. Snapshots include `snapshot_at` |
+| Offline evaluation only existed as Markdown/CLI output | Experiments UI could not show live precision/recall/NDCG | Committed deterministic `evaluation_metrics.json` (from `scripts/evaluate.py --json-output`), cached `RecommendationEngine.get_offline_evaluation()` and protected `GET /api/v1/evaluation`; Experiments page renders Precision@5 / Recall@5 / NDCG@5 cards with control/baseline/lift |
+| Stale UI copy and small UI/UX bugs | Misleading/truncated/odd labels | Library subtitle computed from DB item stats (average duration, count, latest update); Experiments metrics timestamp + 15 s auto-refresh and dynamic participation explanation (5/40 excluded for 0 feedback); acronym-aware goal badges (`SQL`); table header spacing fix (`Treatment` / `Treatment share`); full skill map breadcrumb; API console description updates on path edits; removed `dev-api-key` from public OpenAPI description |
 
 ### 2.2 Architectural decisions
 
@@ -131,6 +136,11 @@ The work was executed in the requested order:
 8. **UI/UX redesign** — planned and built the editorial workspace frontend from scratch
    (design tokens, views, charts, API console, onboarding, themes, responsive layouts), verified
    desktop/mobile and light/dark flows with Playwright, then refreshed screenshots and docs.
+9. **Audit fixes & hardening** — eliminated N+1 user listing queries, added batched stats and
+   participation data, exposed `Server-Timing` and server-vs-round-trip UI timing, separated
+   unmatched-404 probe metrics, added `GET /api/v1/evaluation` backed by
+   `evaluation_metrics.json`, refreshed stale UI copy, fixed acronym/table/breadcrumb/console
+   issues, added regression and latency tests, and verified all views in a live browser.
 
 ---
 
@@ -259,15 +269,16 @@ rejected. Feedback response includes `interaction_id`, `user_id`, `item_id`/`con
 | POST | `/api/v1/recommendations` | Warm user, cold-start learner, or anonymous onboarding profile (strict request schema) |
 | GET | `/api/v1/recommendations/{user_id}` | Recommendations for learner (`?k=&variant=&refresh=`) |
 | POST | `/api/v1/feedback` | Canonical feedback recording; same alias support |
-| POST/GET | `/api/v1/users` | Create/list learners |
+| POST/GET | `/api/v1/users` | Create/list learners; create returns `cold_start: true`, list includes batched skills, event counts and `cold_start` flags |
 | GET | `/api/v1/users/{user_id}/profile` | Profile, skill signals, interaction stats, assigned variant |
-| GET | `/api/v1/items` | Browse catalog (`category`, `difficulty`, `limit`, `offset`) |
+| GET | `/api/v1/items` | Browse catalog (`category`, `difficulty`, `limit`, `offset`) with aggregate `stats` (count, average duration, latest update) |
 | GET | `/api/v1/items/{item_id}/similar` | Similar learning items (`?k=&refresh=`) |
 | GET | `/api/v1/knowledge-graph` | Skill graph nodes, weighted edges, stats |
 | GET | `/api/v1/skills/{skill_ref}/learning-path` | Prerequisite path + related skills (slug or name) |
-| GET | `/api/v1/experiments` | Online A/B summary + variant configs |
+| GET | `/api/v1/experiments` | Online A/B summary + variant configs + learner `participation` (excluded learners/reasons) |
 | GET | `/api/v1/experiments/assignment/{user_id}` | Deterministic variant assignment |
-| GET | `/api/v1/metrics` | Full metrics (same payload as `/metrics`) |
+| GET | `/api/v1/evaluation` | Cached offline Precision@5, Recall@5, NDCG@5 and variant comparison from `evaluation_metrics.json` |
+| GET | `/api/v1/metrics` | Full metrics (same payload as `/metrics`) including `snapshot_at` and `unmatched_404_total` |
 | POST | `/api/v1/cache/clear` | Clear response cache + catalog snapshot |
 
 Other public routes: `/` (dashboard), `/docs`, `/redoc`, `/openapi.json`.
@@ -322,17 +333,28 @@ zero-interaction learner), `hybrid_personalized` (warm learner).
 - Deterministic SHA-256 assignment of `salt:user_id` (salt `skillforge-ab-v1`, 50/50
   control/treatment); anonymous profiles hashed from payload digest. Every interaction stores
   its variant. `GET /api/v1/experiments` aggregates events, users, positive/negative rates and
-  average signal descriptively; offline evaluation provides ranking comparison.
+  average signal descriptively, plus `participation` (40 total learners, 35 participating, 5
+  excluded who have zero feedback events). Offline ranking comparison is served by
+  `GET /api/v1/evaluation` from `evaluation_metrics.json` (treatment P@5 0.1086 / R@5 0.5429 /
+  NDCG@5 0.3604).
 - KG nodes = skills; edges = prerequisite (weight 0.9) and co-occurrence. Used for recall,
   explanations, graph API and learning path (e.g. `machine-learning`: `python → statistics →
   machine-learning`).
 
 ### 4.7 Observability
 
-Middleware sets/propagates `X-Request-ID` and `X-Trace-ID`, adds `X-Process-Time-Ms`, emits
-structured JSON request logs (`event=http_request`), and records totals, status classes,
-latency quantiles (mean/P50/P95/P99/max), per-endpoint stats and error rate available at
-`/metrics` and `/api/v1/metrics`.
+Middleware sets/propagates `X-Request-ID` and `X-Trace-ID`, adds `X-Process-Time-Ms` and
+`Server-Timing: app;dur=<ms>`, emits structured JSON request logs (`event=http_request`), and
+records totals, status classes, latency quantiles (mean/P50/P95/P99/max), per-endpoint stats,
+`snapshot_at` and error rate available at `/metrics` and `/api/v1/metrics`. Unmatched/unknown-route
+404 probes (e.g. `/v1/models`) increment only `unmatched_404_total` and are excluded from registered
+API totals/errors/latency/endpoints; matched API 404s still count as errors. The frontend parses
+`Server-Timing`/`X-Process-Time-Ms` and shows **Server** time separately from browser
+**Round-trip** time in the sidebar health card and API console; the initial ~450 ms loopback
+observation was diagnosed as browser HTTP/1.1 connection queueing/scheduling plus concurrent
+request contention during the ~10-request parallel bootstrap (and Playwright's 500 ms
+`networkidle` wait); single-request server time is 1–20 ms, up to ~160 ms during the concurrent
+burst, and warm direct fetches complete in ~3–20 ms.
 
 ### 4.8 Frontend workspace (UI/UX)
 
@@ -353,10 +375,10 @@ manual choices. Typography is Instrument Sans (UI), Instrument Serif (display) a
 | Route | View | Highlights |
 |---|---|---|
 | `#/discover` | Discover | Greeting + learner context, top-pick feature card with cover art, match score, reasons, composition bar, inline like/save/dismiss; ranked shortlist; profile rail (events, goal chips, top skill signals); ranking-model weight card |
-| `#/library` | Library | 44 resources as category cover cards; live search across title/skill/provider/tags; category, difficulty and sort filters; opens the shared resource drawer |
-| `#/skills` | Skill map | SVG knowledge graph with prerequisite/co-occurrence edges, node selection, search highlighting, prerequisite-only toggle, learning-path and related-skill inspector, resource links and skill directory; deep links (`#/skills/{slug}`) |
-| `#/experiments` | Experiments | Control vs treatment cards, Wilson 95% CI chart, two-proportion z-test (computed client-side), variant weight comparison, interaction mix, deterministic assignment checker, operational metrics and endpoint timing table |
-| `#/playground` | API console | Catalogue of 18 public + keyed endpoints grouped by area; path/query/body request builder; URL preview; highlighted JSON response with status, latency, request/trace IDs; cURL/JavaScript/Python snippets; copy and replayable history; deep links (`#/playground/{endpoint}`) |
+| `#/library` | Library | 44 resources as category cover cards; live search across title/skill/provider/tags; category, difficulty and sort filters; summary computed from DB stats (average duration, count, latest update); opens the shared resource drawer |
+| `#/skills` | Skill map | SVG knowledge graph with prerequisite/co-occurrence edges, node selection, search highlighting, prerequisite-only toggle, learning-path and related-skill inspector, resource links and skill directory; full non-truncated breadcrumb; deep links (`#/skills/{slug}`) |
+| `#/experiments` | Experiments | Offline Precision@5 / Recall@5 / NDCG@5 cards (treatment vs control/baseline + lift), control vs treatment cards, Wilson 95% CI chart, two-proportion z-test (client-side), dynamic excluded-learner explanation (5/40 with 0 feedback), variant weight comparison, interaction mix, deterministic assignment checker, auto-refreshing timestamped operational metrics and endpoint timing table |
+| `#/playground` | API console | Catalogue of 19 public + keyed endpoints grouped by area; path/query/body request builder with live preset/custom description; URL preview; highlighted JSON response with status, server/round-trip/overhead timing and request/trace IDs; cURL/JavaScript/Python snippets; copy and replayable history; deep links (`#/playground/{endpoint}`) |
 
 **Interaction model.** Slide-over resource drawer (why it surfaced, score composition that
 reconciles weighted component contributions against any negative-feedback penalty, similar items,
@@ -392,9 +414,10 @@ and responsive rules. FastAPI mounts `/static` and serves `/` with `Cache-Contro
 |---|---|---|---|
 | Recommendation response time | <200 ms | Warm cache P95 25.9 ms, cache-bypass P95 128.0 ms (10 concurrent users, 0 errors) | `load_test_report.md` |
 | Concurrent users | Simulate 10 | 10 barrier-synchronized workers, 0 errors in both phases | `scripts/load_test.py`, `load_test_report.md` |
-| Core test coverage | ≥80% | **99%** across `data/`, `engine/`, `api/` (2,333 statements, 30 missed); 55 tests pass | pytest coverage output |
+| Core test coverage | ≥80% | **99%** across `data/`, `engine/`, `api/` (2,405 statements, 34 missed); 60 tests pass | pytest coverage output |
 | Frontend delivery | Offline/self-hosted, responsive, accessible, production polish | No CDN/build step; self-hosted fonts + inline SVG + ES modules; static-asset test; 79-check Playwright QA pass on desktop/mobile and light/dark | `api/static/`, `tests/test_api.py`, Playwright QA |
-| Offline quality (K=5) | Precision/Recall/NDCG@5 reported | Treatment P@5 0.1086 / R@5 0.5429 / NDCG@5 0.3604 vs control 0.0514 / 0.2571 / 0.1574 | `evaluation_report.md` |
+| Offline quality (K=5) | Precision/Recall/NDCG@5 reported | Treatment P@5 0.1086 / R@5 0.5429 / NDCG@5 0.3604 vs control 0.0514 / 0.2571 / 0.1574 | `evaluation_report.md`, `evaluation_metrics.json`, `GET /api/v1/evaluation` |
+| API latency | `/api/v1/users` and `/recommend/{id}` <200 ms | Warm `/api/v1/users?limit=200` ~10–20 ms (batched, non-N+1) and `/recommend/{id}` ~3–5 ms; asserted in tests | `tests/test_api.py`, `tests/test_engine.py` |
 | Offline quality (K=10) | Ranking lift vs control | Treatment NDCG@10 0.4325 vs 0.2195; Recall@10 0.7714 vs 0.4571; coverage 1.0 vs 0.8409 | `evaluation_report.md` |
 | Dataset size | ≥10 users, ≥20 content | 40 users, 44 content items, 14 skills, 1,011 interactions | `scripts/seed_data.py` |
 | Reproducibility | Deterministic | Fixed seed 42; temp seeded DBs for tests/load/eval | scripts/tests |
@@ -408,14 +431,14 @@ and responsive rules. FastAPI mounts `/static` and serves `/` with `Cache-Contro
 | Requirement | Implementation | Verification |
 |---|---|---|
 | R1 six tables, repository pattern | `data/models.py`, `data/repositories.py`, `data/database.py` | `tests/test_data.py` asserts exact table/column names, CRUD, constraints, rollback |
-| R2 engine | `engine/{orchestrator,similarity,candidate_gen,scorer,evaluator,knowledge_graph,ab_testing,cache}.py` | `tests/test_engine.py` (19 tests) |
-| R3 core endpoints + versioned API | `api/app.py`, `api/schemas.py` | `tests/test_api.py` (24 tests), OpenAPI route test, live demo |
+| R2 engine | `engine/{orchestrator,similarity,candidate_gen,scorer,evaluator,knowledge_graph,ab_testing,cache}.py` | `tests/test_engine.py` (20 tests) |
+| R3 core endpoints + versioned API | `api/app.py`, `api/schemas.py` | `tests/test_api.py` (28 tests), OpenAPI route test, live demo |
 | R4 error handling | exception handlers + Pydantic validators | API tests for 400/401/404/405/409/422/500; compat 404/422 tests |
 | R5 logging/tracing | `api/observability.py`, middleware | tracing tests + structured logs |
 | R6 dataset | `scripts/seed_data.py` | seed/idempotency tests; report metadata |
-| R7 evaluation report | `scripts/evaluate.py`, `engine/evaluator.py`, `evaluation_report.md` | K=5/K=10 tables, baselines, cold start, latency; CLI prints K=5 explicitly |
+| R7 evaluation report | `scripts/evaluate.py`, `engine/evaluator.py`, `evaluation_report.md`, `evaluation_metrics.json`, `GET /api/v1/evaluation` | K=5/K=10 tables, baselines, cold start, latency; CLI prints K=5 explicitly; API payload and Experiments cards verified in tests |
 | R8 performance + load test | `scripts/load_test.py`, `load_test_report.md`, snapshot/similarity caches | 10 concurrent users, P95 <200 ms both warm and bypass, 0 errors |
-| R9 unit tests ≥80% | `tests/`, `pytest.ini`, `.github/workflows/ci.yml` | 55 passed; 99% core coverage; CI enforces `--cov-fail-under=80` on Python 3.12 and 3.14 |
+| R9 unit tests ≥80% | `tests/`, `pytest.ini`, `.github/workflows/ci.yml` | 60 passed; 99% core coverage (2,405 statements, 34 missed); CI enforces `--cov-fail-under=80` on Python 3.12 and 3.14 |
 | R10 required layout | root `data/`, `engine/`, `api/`, `tests/`, `scripts/` | file tree in README; no nested day folder |
 | R11 deliverables | code, README, SPEC, reports, Postman, demo, CI workflows, ZIP | `skillforge-recommendation-system.zip` rebuilt and extracted tests pass; `.github/workflows/ci.yml` covers tests, static checks, eval gates and Docker smoke test |
 | R12 stretch goals | cache, auth, Docker, metrics, A/B, KG, real-time feedback, editorial workspace frontend, cloud notes | README + tests + static-asset test + Playwright QA + demo screenshots |
@@ -429,14 +452,18 @@ and responsive rules. FastAPI mounts `/static` and serves `/` with `Cache-Contro
    pytest --cov=data --cov=engine --cov=api --cov-report=term-missing
    pytest --cov=data --cov=engine --cov=api --cov-fail-under=80
    ```
-   Current: **55 passed**, core coverage **99%** (`api` 98–100%, `data` 99–100%, `engine` 96–100%;
-   2,333 statements, 30 missed).
+   Current: **60 passed**, core coverage **99%** (`api` 98–100%, `data` 99–100%, `engine` 96–100%;
+   2,405 statements, 34 missed). Includes regression tests for cold-start learner creation,
+   feedback cache invalidation, unmatched-404 metric separation, offline evaluation endpoint,
+   experiments participation, batched non-N+1 user listing and <200 ms latency budgets.
 2. **Offline evaluation**
    ```bash
    python scripts/evaluate.py
    ```
    Regenerates `evaluation_report.md` and prints K=5/K=10 Precision, Recall, NDCG, coverage,
-   diversity, baselines, cold start and latency.
+   diversity, baselines, cold start and latency. Add
+   `--json-output evaluation_metrics.json` to refresh the artifact served by
+   `GET /api/v1/evaluation`.
 3. **Load test (10 concurrent users)**
    ```bash
    python scripts/load_test.py
@@ -465,9 +492,11 @@ and responsive rules. FastAPI mounts `/static` and serves `/` with `Cache-Contro
    3.12/3.14 test matrix with the coverage gate and coverage artifact, static checks
    (`compileall`, `node --check` on frontend modules, JSON/shell/Compose validation, self-hosted
    asset audit), a deterministic offline-evaluation regression job (treatment > control >
-   popularity at K=5, treatment > cold start, real-time feedback removal), and a Docker
-   Buildx build + Compose config + container smoke test covering `/health`, `/`, static assets,
-   `/docs`, `/openapi.json`, public `/recommend/1` and keyed `/api/v1/recommendations/1`.
+   popularity at K=5, treatment > cold start, real-time feedback removal, committed
+   `evaluation_metrics.json` matches the fresh run), and a Docker Buildx build + Compose config
+   + container smoke test covering `/health`, `/`, static assets, `/docs`, `/openapi.json`,
+   public `/recommend/1`, keyed `/api/v1/recommendations/1`, keyed `/api/v1/evaluation` and
+   `Server-Timing` headers.
    `.github/dependabot.yml` opens grouped weekly pip, GitHub Actions and Docker update PRs.
 8. **ZIP verification**
    Extract the archive to a temp directory and run the test suite there.
@@ -482,7 +511,8 @@ and responsive rules. FastAPI mounts `/static` and serves `/` with `Cache-Contro
   `LICENSE.md`.
 - Tests: `tests/{conftest,test_data,test_engine,test_api}.py`, `pytest.ini`.
 - Required docs/reports: `README.md`, `SPEC.md`, `evaluation_report.md`,
-  `load_test_report.md`, `postman_collection.json`, `requirements.txt`.
+  `evaluation_metrics.json`, `load_test_report.md`, `postman_collection.json`,
+  `requirements.txt`.
 - Demo: `demo/DEMO_SCRIPT.md`, `demo/demo.sh`, `demo/screenshots/` (12 PNGs: dashboard,
   drawer, library, skill-map, experiments, experiments-metrics, api-console, onboarding,
   cold-start, discover-dark, mobile-discover and api-docs).

@@ -807,6 +807,7 @@ def test_user_creation_listing_and_profile(engine):
     assert created["desired_skills"] == ["python", "machine-learning"]
     assert created["skills"][0]["slug"] == "python"
     assert created["skills"][0]["proficiency"] == 0.4
+    assert created["cold_start"] is True
 
     profile = engine.get_user_profile(created["id"])
     assert profile["stats"]["cold_start"] is True
@@ -819,7 +820,11 @@ def test_user_creation_listing_and_profile(engine):
     listing = engine.list_users(limit=5, offset=0)
     assert listing["total"] == 41  # 40 seeded + the learner created above
     assert len(listing["users"]) == 5
-    assert engine.list_users(limit=100)["users"][-1]["id"] == created["id"]
+    assert listing["users"][0]["cold_start"] is False
+    all_listing = engine.list_users(limit=100)
+    assert all_listing["users"][-1]["id"] == created["id"]
+    assert all_listing["users"][-1]["cold_start"] is True
+    assert sum(1 for entry in all_listing["users"] if entry["cold_start"]) == 6
 
     with pytest.raises(ConflictError):
         engine.create_user(name="Duplicate", email="new.learner@example.com")
@@ -844,6 +849,33 @@ def test_user_creation_listing_and_profile(engine):
         engine.get_user_profile(999_999)
 
 
+def test_list_users_uses_batched_queries_without_n_plus_one(engine, db):
+    from sqlalchemy import event
+
+    select_statements: list[str] = []
+
+    def capture_selects(conn, cursor, statement, parameters, context, executemany):  # noqa: ARG001
+        if statement.lstrip().upper().startswith("SELECT"):
+            select_statements.append(statement)
+
+    event.listen(db.engine, "before_cursor_execute", capture_selects)
+    try:
+        small = engine.list_users(limit=5)
+        small_count = len(select_statements)
+        select_statements.clear()
+        large = engine.list_users(limit=100)
+        large_count = len(select_statements)
+    finally:
+        event.remove(db.engine, "before_cursor_execute", capture_selects)
+
+    assert len(small["users"]) == 5
+    assert len(large["users"]) == 40
+    assert large_count == small_count
+    assert large_count <= 8
+    assert any(user["cold_start"] for user in large["users"])
+    assert all("skills" in user and "cold_start" in user for user in large["users"])
+
+
 def test_knowledge_graph_catalog_learning_paths_and_experiments(engine):
     graph = engine.get_knowledge_graph()
     assert graph["stats"]["node_count"] == 14
@@ -863,6 +895,9 @@ def test_knowledge_graph_catalog_learning_paths_and_experiments(engine):
     catalog = engine.list_items(limit=10)
     assert catalog["total"] == 44
     assert len(catalog["items"]) == 10
+    assert catalog["stats"]["count"] == 44
+    assert catalog["stats"]["average_duration_minutes"] > 0
+    assert catalog["stats"]["latest_updated_at"]
     data_items = engine.list_items(category="data", difficulty="beginner")
     assert data_items["total"] == 3
     assert all(item["category"] == "Data" and item["difficulty"] == "beginner" for item in data_items["items"])
@@ -877,6 +912,18 @@ def test_knowledge_graph_catalog_learning_paths_and_experiments(engine):
     assert experiments["variants"][CONTROL]["events"] > 0
     assert experiments["variants"][TREATMENT]["events"] > 0
     assert engine.ab.assign(1) in {CONTROL, TREATMENT}
+    participation = experiments["participation"]
+    assert participation["total_learners"] == 40
+    assert participation["participating_learners"] == 35
+    assert participation["excluded_learners"] == 5
+    assert participation["excluded_reasons"] == {"no_feedback": 5, "unassigned_events": 0}
+
+    evaluation = engine.get_offline_evaluation()
+    assert evaluation["precision_at_5"] == pytest.approx(0.1086)
+    assert evaluation["recall_at_5"] == pytest.approx(0.5429)
+    assert evaluation["ndcg_at_5"] == pytest.approx(0.3604)
+    assert evaluation["variants"][TREATMENT]["ndcg_at_5"] == pytest.approx(0.3604)
+    assert engine.get_offline_evaluation() is not evaluation  # cached copy returned
 
 
 def test_engine_on_empty_catalog(empty_db):

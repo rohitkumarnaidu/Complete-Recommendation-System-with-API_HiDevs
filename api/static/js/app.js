@@ -18,6 +18,7 @@ import {
 } from "./domain.js";
 import {
   consoleCopyText,
+  consoleDescription,
   consoleRequestUrl,
   discoverView,
   drawerMarkup,
@@ -27,6 +28,7 @@ import {
   librarySummaryMarkup,
   libraryView,
   metricsSectionMarkup,
+  metricsSnapshotLabel,
   onboardingMarkup,
   parseConsoleBody,
   playgroundView,
@@ -52,7 +54,7 @@ const NAV_META = {
   experiments: { label: "Experiments", icon: "flask" },
   playground: { label: "API console", icon: "terminal" },
 };
-const EMPTY_ERRORS = () => ({ discover: null, experiments: null, metrics: null });
+const EMPTY_ERRORS = () => ({ discover: null, experiments: null, evaluation: null, metrics: null });
 
 /* ------------------------------------------------------------- tiny helpers */
 
@@ -122,6 +124,7 @@ const state = {
     discoverUserId: null,
     graphLoading: true,
     experimentsLoading: true,
+    evaluationLoading: true,
     metricsLoading: true,
   },
   bootError: null,
@@ -136,8 +139,10 @@ const state = {
   profile: null,
   recs: null,
   items: [],
+  itemsStats: null,
   graph: null,
   experiments: null,
+  evaluation: null,
   metrics: null,
   feedbackLog: {},
   feedbackPending: null,
@@ -221,9 +226,26 @@ function updateHealthCard() {
     dot.classList.add(h.status === "healthy" && h.database === "connected" ? "is-ok" : "is-warn");
     title.textContent = h.status === "healthy" ? "API healthy" : "API degraded";
     version.textContent = `v${h.version || CONFIG.version || "1.0.0"}`;
-    const latency = state.healthMeta?.ms != null ? `${state.healthMeta.ms} ms` : "";
-    meta.textContent = `${titleCase(h.database || "unknown")} · up ${formatUptime(h.uptime_seconds)}${latency ? ` · ${latency}` : ""}`;
-    card.title = "Open the health endpoint in the API console";
+    const serverMs =
+      state.healthMeta?.serverMs != null && Number.isFinite(Number(state.healthMeta.serverMs))
+        ? Number(state.healthMeta.serverMs)
+        : state.healthMeta?.processMs != null && Number.isFinite(Number(state.healthMeta.processMs))
+          ? Number(state.healthMeta.processMs)
+          : null;
+    const roundTripMs =
+      state.healthMeta?.ms != null && Number.isFinite(Number(state.healthMeta.ms))
+        ? Number(state.healthMeta.ms)
+        : null;
+    const timing = [
+      serverMs != null ? `server ${formatMs(serverMs)}` : null,
+      roundTripMs != null ? `round-trip ${formatMs(roundTripMs, 0)}` : null,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    meta.textContent = `${titleCase(h.database || "unknown")} · up ${formatUptime(h.uptime_seconds)}${timing ? ` · ${timing}` : ""}`;
+    card.title = timing
+      ? `Server processing vs browser round-trip (${timing}). Open the health endpoint in the API console.`
+      : "Open the health endpoint in the API console";
   } else {
     dot.classList.add("is-bad");
     title.textContent = "API unreachable";
@@ -465,6 +487,13 @@ function updateConsoleUrlPreview() {
   el.setAttribute("title", url);
 }
 
+function updateConsoleDescription() {
+  const el = $("#consoleDescription");
+  if (!el || !state.console) return;
+  const endpoint = API_ENDPOINT_MAP.get(state.console.endpointId) || API_ENDPOINTS[0];
+  el.textContent = consoleDescription(state, endpoint);
+}
+
 function updateConsoleJsonError() {
   const el = $("#consoleJsonError");
   if (!el) return;
@@ -677,12 +706,16 @@ async function handleRoute() {
     }
   } else if (route.view === "experiments") {
     if (
-      (!state.experiments || !state.metrics) &&
+      (!state.experiments || !state.metrics || !state.evaluation) &&
       !state.flags.experimentsLoading &&
+      !state.flags.evaluationLoading &&
       !state.flags.metricsLoading
     ) {
-      if (!state.experiments && !state.errors.experiments) void loadExperimentsData();
-      else if (!state.metrics && !state.errors.metrics) void loadMetricsOnly();
+      if ((!state.experiments && !state.errors.experiments) || (!state.evaluation && !state.errors.evaluation)) {
+        void loadExperimentsData();
+      } else if (!state.metrics && !state.errors.metrics) {
+        void loadMetricsOnly();
+      }
     }
   } else if (route.view === "discover") {
     if (
@@ -782,38 +815,54 @@ async function loadGraph() {
 async function loadExperimentsData() {
   if (state.flags.experimentsLoading) return;
   state.flags.experimentsLoading = true;
+  state.flags.evaluationLoading = true;
   state.flags.metricsLoading = true;
   state.errors.experiments = null;
+  state.errors.evaluation = null;
   state.errors.metrics = null;
   try {
-    const [expRes, metricsRes] = await Promise.allSettled([
+    const [expRes, evalRes, metricsRes] = await Promise.allSettled([
       api.request("/api/v1/experiments"),
+      api.request("/api/v1/evaluation"),
       api.request("/api/v1/metrics"),
     ]);
     if (expRes.status === "fulfilled") state.experiments = expRes.value.data;
     else state.errors.experiments = expRes.reason;
+    if (evalRes.status === "fulfilled") state.evaluation = evalRes.value.data;
+    else state.errors.evaluation = evalRes.reason;
     if (metricsRes.status === "fulfilled") state.metrics = metricsRes.value.data;
     else state.errors.metrics = metricsRes.reason;
   } finally {
     state.flags.experimentsLoading = false;
+    state.flags.evaluationLoading = false;
     state.flags.metricsLoading = false;
     if (state.route.view === "experiments") renderApp();
   }
 }
 
-async function loadMetricsOnly() {
+async function loadMetricsOnly({ silent = false } = {}) {
   if (state.flags.metricsLoading) return;
-  state.flags.metricsLoading = true;
-  state.errors.metrics = null;
-  if (state.route.view === "experiments") renderApp();
+  if (!silent) {
+    state.flags.metricsLoading = true;
+    state.errors.metrics = null;
+    if (state.route.view === "experiments") renderApp();
+  }
   try {
     const { data } = await api.request("/api/v1/metrics");
     state.metrics = data;
+    state.errors.metrics = null;
   } catch (error) {
-    state.errors.metrics = error;
+    if (!silent) state.errors.metrics = error;
   } finally {
-    state.flags.metricsLoading = false;
-    if (state.route.view === "experiments") renderApp();
+    if (!silent) {
+      state.flags.metricsLoading = false;
+      if (state.route.view === "experiments") renderApp();
+    } else if (state.route.view === "experiments" && state.metrics) {
+      const mount = $("#metricsSectionMount");
+      if (mount) mount.innerHTML = metricsSectionMarkup(state);
+      const meta = $("#metricsSnapshotMeta");
+      if (meta) meta.textContent = metricsSnapshotLabel(state);
+    }
   }
 }
 
@@ -850,6 +899,7 @@ async function bootstrapData() {
   state.flags.discoverUserId = null;
   state.flags.graphLoading = true;
   state.flags.experimentsLoading = true;
+  state.flags.evaluationLoading = true;
   state.flags.metricsLoading = true;
   state.bootError = null;
   state.itemsError = null;
@@ -866,11 +916,14 @@ async function bootstrapData() {
         api.request("/api/v1/knowledge-graph"),
         api.request("/api/v1/items?limit=100"),
         api.request("/api/v1/metrics"),
+        api.request("/api/v1/evaluation"),
       ]);
-      const [usersRes, expRes, graphRes, itemsRes, metricsRes] = results;
+      const [usersRes, expRes, graphRes, itemsRes, metricsRes, evalRes] = results;
 
       if (expRes.status === "fulfilled") state.experiments = expRes.value.data;
       else state.errors.experiments = expRes.reason;
+      if (evalRes.status === "fulfilled") state.evaluation = evalRes.value.data;
+      else state.errors.evaluation = evalRes.reason;
       if (metricsRes.status === "fulfilled") state.metrics = metricsRes.value.data;
       else state.errors.metrics = metricsRes.reason;
       if (graphRes.status === "fulfilled") {
@@ -879,9 +932,12 @@ async function bootstrapData() {
       } else {
         state.graphError = graphRes.reason;
       }
-      if (itemsRes.status === "fulfilled") state.items = itemsRes.value.data.items || [];
-      else {
+      if (itemsRes.status === "fulfilled") {
+        state.items = itemsRes.value.data.items || [];
+        state.itemsStats = itemsRes.value.data.stats || null;
+      } else {
         state.items = [];
+        state.itemsStats = null;
         state.itemsError = itemsRes.reason;
       }
       if (usersRes.status === "fulfilled") {
@@ -904,6 +960,7 @@ async function bootstrapData() {
         };
       }
       state.flags.experimentsLoading = false;
+      state.flags.evaluationLoading = false;
       state.flags.metricsLoading = false;
       state.flags.graphLoading = false;
 
@@ -949,6 +1006,7 @@ async function bootstrapData() {
   state.flags.discoverLoading = false;
   state.flags.graphLoading = false;
   state.flags.experimentsLoading = false;
+  state.flags.evaluationLoading = false;
   state.flags.metricsLoading = false;
   state.flags.discoverUserId = null;
   updateChrome();
@@ -961,8 +1019,10 @@ async function reconnect() {
   state.recs = null;
   state.users = [];
   state.items = [];
+  state.itemsStats = null;
   state.graph = null;
   state.experiments = null;
+  state.evaluation = null;
   state.metrics = null;
   state.path = { slug: null, loading: false, data: null, error: null };
   if (state.console) {
@@ -1965,6 +2025,7 @@ function handleInput(event) {
     if (state.console) {
       state.console.path = target.value;
       updateConsoleUrlPreview();
+      updateConsoleDescription();
     }
     return;
   }
@@ -2171,7 +2232,10 @@ function bindEvents() {
     { passive: true },
   );
   document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) void loadHealth();
+    if (!document.hidden) {
+      void loadHealth();
+      if (state.route.view === "experiments") void loadMetricsOnly({ silent: true });
+    }
   });
   const dialog = $("#onboardingDialog");
   if (dialog) {
@@ -2186,6 +2250,11 @@ function bindEvents() {
   window.setInterval(() => {
     if (!document.hidden) void loadHealth();
   }, 30000);
+  window.setInterval(() => {
+    if (!document.hidden && state.route.view === "experiments") {
+      void loadMetricsOnly({ silent: true });
+    }
+  }, 15000);
 }
 
 /* --------------------------------------------------------------------- boot */

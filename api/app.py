@@ -76,7 +76,7 @@ OPENAPI_TAGS = [
     {"name": "feedback", "description": "Record interactions and trigger real-time personalization."},
     {"name": "users", "description": "Learner onboarding and profile inspection."},
     {"name": "catalog", "description": "Learning items, skills and knowledge graph."},
-    {"name": "experiments", "description": "A/B experiment summary and assignment."},
+    {"name": "experiments", "description": "A/B experiment summary, offline evaluation metrics and assignment."},
 ]
 
 
@@ -199,29 +199,33 @@ def _register_middleware(app: FastAPI) -> None:
                 message="An unexpected error occurred. Share the request_id with support.",
             )
         duration_ms = (time.perf_counter() - started) * 1000.0
-        route = getattr(request.scope.get("route"), "path", request.url.path)
+        matched_route = getattr(request.scope.get("route"), "path", None)
+        route = matched_route or request.url.path
         response.headers["X-Request-ID"] = request_id
         response.headers["X-Trace-ID"] = trace_id
         response.headers["X-Process-Time-Ms"] = f"{duration_ms:.3f}"
+        response.headers["Server-Timing"] = f"app;dur={duration_ms:.3f}"
         metrics: MetricsCollector = request.app.state.metrics
         metrics.record(
             method=request.method,
             route=route,
             status_code=response.status_code,
             duration_ms=duration_ms,
+            unmatched=response.status_code == 404 and matched_route is None,
         )
-        logger.info(
-            format_request_log(
-                request_id=request_id,
-                trace_id=trace_id,
-                method=request.method,
-                path=request.url.path,
-                route=route,
-                status_code=response.status_code,
-                duration_ms=duration_ms,
-                client=request.client.host if request.client else None,
+        if logger.isEnabledFor(logging.INFO):
+            logger.info(
+                format_request_log(
+                    request_id=request_id,
+                    trace_id=trace_id,
+                    method=request.method,
+                    path=request.url.path,
+                    route=route,
+                    status_code=response.status_code,
+                    duration_ms=duration_ms,
+                    client=request.client.host if request.client else None,
+                )
             )
-        )
         return response
 
 
@@ -520,6 +524,21 @@ def _register_routes(app: FastAPI) -> None:
         }
         return result
 
+    @api.get(
+        "/evaluation",
+        tags=["experiments"],
+        summary="Offline ranking evaluation (Precision@5, Recall@5, NDCG@5)",
+    )
+    def evaluation(engine: RecommendationEngine = Depends(get_engine)) -> dict[str, Any]:
+        try:
+            return engine.get_offline_evaluation()
+        except Exception as exc:  # pragma: no cover - defensive fallback guard
+            logger.warning("offline_evaluation_failed: %s", exc)
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Offline evaluation metrics are temporarily unavailable.",
+            ) from exc
+
     @api.get("/experiments/assignment/{user_id}", tags=["experiments"], summary="Check a learner's assigned variant")
     def experiment_assignment(
         user_id: int = PathParam(..., ge=1),
@@ -565,7 +584,11 @@ def create_app(
 
     if auto_seed is None:
         auto_seed = _env_bool("AUTO_SEED", True)
-    resolved_api_key = api_key if api_key is not None else (os.getenv("API_KEY") or DEFAULT_API_KEY)
+    resolved_api_key = (
+        api_key
+        if api_key is not None
+        else (os.getenv("API_KEY") or os.getenv("X_API_KEY") or DEFAULT_API_KEY)
+    )
 
     @asynccontextmanager
     async def lifespan(app_: FastAPI):
@@ -584,7 +607,7 @@ def create_app(
             "request tracing and performance metrics. Public assignment-compatible routes "
             "are `GET /recommend/{user_id}`, `POST /feedback`, `GET /health` and `GET /metrics`; "
             "the richer versioned `/api/v1/*` surface is protected by the `X-API-Key` header "
-            "(default: `dev-api-key`)."
+            "(configured via `X_API_KEY` env var)."
         ),
         openapi_tags=OPENAPI_TAGS,
         lifespan=lifespan,

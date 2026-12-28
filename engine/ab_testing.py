@@ -166,5 +166,5 @@ class ABTestManager:
             "unassigned_events": unassigned,
             "variants": summary_variants,
             "leader_by_positive_rate": leader,
-            "note": "Online summary is descriptive; offline evaluation_report.md provides ranking metrics.",
+            "note": "Online summary is descriptive; GET /api/v1/evaluation exposes offline Precision@5, Recall@5 and NDCG@5.",
         }

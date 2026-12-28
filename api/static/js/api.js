@@ -12,6 +12,22 @@ export class ApiError extends Error {
   }
 }
 
+export function parseServerTiming(header) {
+  if (!header) return null;
+  for (const entry of String(header).split(",")) {
+    const [name, ...params] = entry.trim().split(";");
+    if (name.trim() !== "app") continue;
+    for (const param of params) {
+      const [key, raw] = param.trim().split("=");
+      if (key === "dur") {
+        const value = Number(raw);
+        if (Number.isFinite(value)) return value;
+      }
+    }
+  }
+  return null;
+}
+
 export function createApi({ base = "", getKey = () => "" } = {}) {
   async function request(path, options = {}) {
     const {
@@ -61,13 +77,25 @@ export function createApi({ base = "", getKey = () => "" } = {}) {
     }
     clearTimeout(timer);
     const elapsed = performance.now() - started;
+    const processMs = response.headers.get("X-Process-Time-Ms");
+    const serverTiming = response.headers.get("Server-Timing");
+    const parsedServerMs = parseServerTiming(serverTiming);
+    const legacyServerMs = processMs != null && processMs !== "" ? Number(processMs) : null;
+    const serverMs =
+      parsedServerMs != null
+        ? parsedServerMs
+        : legacyServerMs != null && Number.isFinite(legacyServerMs)
+          ? legacyServerMs
+          : null;
     const meta = {
       status: response.status,
       ok: response.ok,
       ms: Math.round(elapsed),
+      serverMs,
       requestId: response.headers.get("X-Request-ID"),
       traceId: response.headers.get("X-Trace-ID"),
-      processMs: response.headers.get("X-Process-Time-Ms"),
+      processMs,
+      serverTiming,
       at: new Date(),
     };
 

@@ -240,6 +240,7 @@ class UserResponse(BaseModel):
     skills: list[UserSkillResponse]
     created_at: str | None
     updated_at: str | None
+    cold_start: bool = True
 
 
 class UserListResponse(BaseModel):
@@ -300,11 +301,18 @@ class ItemSummary(BaseModel):
     tags: list[str]
 
 
+class ItemStats(BaseModel):
+    count: int
+    average_duration_minutes: float
+    latest_updated_at: str | None = None
+
+
 class ItemListResponse(BaseModel):
     items: list[ItemSummary]
     total: int
     limit: int
     offset: int
+    stats: ItemStats | None = None
 
 
 class KnowledgeGraphNode(BaseModel):

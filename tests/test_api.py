@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pytest
@@ -54,10 +55,14 @@ def test_public_health_dashboard_docs_and_openapi(client):
         "/api/v1/knowledge-graph",
         "/api/v1/skills/{skill_ref}/learning-path",
         "/api/v1/experiments",
+        "/api/v1/evaluation",
         "/api/v1/metrics",
         "/api/v1/cache/clear",
     ):
         assert route in openapi["paths"], route
+    description = openapi["info"]["description"]
+    assert "dev-api-key" not in description
+    assert "X_API_KEY" in description
     schemas = openapi["components"]["schemas"]
     assert "RecommendationRequest" in schemas
     assert "FeedbackRequest" in schemas
@@ -126,12 +131,14 @@ def test_request_tracing_headers_and_custom_ids(client):
     assert response.headers["x-request-id"] == "req-abc-123"
     assert response.headers["x-trace-id"] == "trace-xyz"
     assert float(response.headers["x-process-time-ms"]) >= 0.0
+    assert response.headers["server-timing"].startswith("app;dur=")
 
     generated = client.get(f"{API}/users?limit=1", headers={"X-API-Key": "test-api-key"})
     assert generated.headers["x-request-id"]
     assert generated.headers["x-trace-id"]
     assert generated.headers["x-request-id"] != generated.headers["x-trace-id"]
     assert len(generated.headers["x-request-id"]) <= 128
+    assert generated.headers["server-timing"].startswith("app;dur=")
 
     auth_failure = client.get(f"{API}/users", headers={"X-Request-ID": " auth-req-1 "})
     assert auth_failure.status_code == 401
@@ -425,6 +432,7 @@ def test_users_create_list_profile_and_errors(client, auth_headers):
     assert len(user["skills"]) == 2
     assert user["skills"][0]["slug"] == "python"
     assert user["created_at"]
+    assert user["cold_start"] is True
 
     duplicate = client.post(
         f"{API}/users",
@@ -441,6 +449,9 @@ def test_users_create_list_profile_and_errors(client, auth_headers):
     assert listing_body["limit"] == 5 and listing_body["offset"] == 0
     assert len(listing_body["users"]) == 5
     assert listing_body["users"][0]["id"] == 1
+    assert listing_body["users"][0]["cold_start"] is False
+    all_users = client.get(f"{API}/users?limit=200", headers=auth_headers).json()["users"]
+    assert sum(1 for entry in all_users if entry["cold_start"]) == 6  # 5 seeded + created above
 
     tail = client.get(f"{API}/users?limit=100&offset=40", headers=auth_headers)
     assert tail.status_code == 200
@@ -511,6 +522,10 @@ def test_items_catalog_filters_and_validation(client, auth_headers):
     assert first["title"] and first["category"] and first["difficulty"]
     assert isinstance(first["skills"], list)
     assert isinstance(first["tags"], list)
+    stats = body["stats"]
+    assert stats["count"] == 44
+    assert stats["average_duration_minutes"] == pytest.approx(234.5, abs=0.1)
+    assert stats["latest_updated_at"]
 
     filtered = client.get(f"{API}/items?category=Data&difficulty=beginner", headers=auth_headers)
     assert filtered.status_code == 200
@@ -609,6 +624,14 @@ def test_experiments_summary_and_assignment(client, auth_headers):
     assert config["control"]["use_knowledge_graph"] is False
     assert config["treatment"]["use_knowledge_graph"] is True
     assert config["treatment"]["diversity_lambda"] < 1.0
+    participation = body["participation"]
+    assert participation["total_learners"] == 40
+    assert participation["participating_learners"] == 35
+    assert participation["excluded_learners"] == 5
+    assert participation["excluded_reasons"]["no_feedback"] == 5
+    assert len(participation["excluded"]) == 5
+    assert all(entry["event_count"] == 0 for entry in participation["excluded"])
+    assert all(entry["reason"] == "no_feedback" for entry in participation["excluded"])
 
     first = client.get(f"{API}/experiments/assignment/42", headers=auth_headers)
     second = client.get(f"{API}/experiments/assignment/42", headers=auth_headers)
@@ -617,6 +640,130 @@ def test_experiments_summary_and_assignment(client, auth_headers):
     assert first.json()["variant"] in {"control", "treatment"}
     assert first.json()["experiment"] == "skillforge-ab-v1"
     assert client.get(f"{API}/experiments/assignment/0", headers=auth_headers).status_code == 422
+
+
+def test_offline_evaluation_endpoint_exposes_precision_recall_and_ndcg(client, auth_headers):
+    response = client.get(f"{API}/evaluation", headers=auth_headers)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["available"] is True
+    assert body["k"] == 5
+    assert body["primary_variant"] == "treatment"
+    assert body["precision_at_5"] == pytest.approx(0.1086)
+    assert body["recall_at_5"] == pytest.approx(0.5429)
+    assert body["ndcg_at_5"] == pytest.approx(0.3604)
+    assert body["users_evaluated"] == 35
+    assert body["seed"] == 42
+    assert set(body["variants"]) >= {"control", "treatment", "popularity_baseline", "cold_start"}
+    treatment = body["variants"]["treatment"]
+    assert treatment["precision_at_5"] == pytest.approx(0.1086)
+    assert treatment["recall_at_5"] == pytest.approx(0.5429)
+    assert treatment["ndcg_at_5"] == pytest.approx(0.3604)
+    assert treatment["ranking"]["5"]["precision"] == pytest.approx(0.1086)
+    control = body["variants"]["control"]
+    assert treatment["ndcg_at_5"] > control["ndcg_at_5"]
+
+    cached = client.get(f"{API}/evaluation", headers=auth_headers)
+    assert cached.status_code == 200
+    assert cached.json()["precision_at_5"] == body["precision_at_5"]
+    assert cached.json()["generated_at"] == body["generated_at"]
+
+
+def test_unmatched_404_probes_do_not_pollute_registered_error_rate(client, auth_headers):
+    client.app.state.metrics.reset()
+    initial = client.get(f"{API}/metrics", headers=auth_headers).json()
+    assert initial["requests"]["total"] == 0
+    assert initial["unmatched_404_total"] == 0
+
+    for path in ("/v1/models", "/v1/models", "/.env"):
+        probe = client.get(path)
+        assert probe.status_code == 404
+        assert probe.headers["server-timing"].startswith("app;dur=")
+
+    after_probes = client.get(f"{API}/metrics", headers=auth_headers).json()
+    # Only the first metrics request itself is registered; probes are tracked separately.
+    assert after_probes["requests"]["total"] == 1
+    assert after_probes["requests"]["errors"] == 0
+    assert after_probes["requests"]["error_rate"] == 0.0
+    assert after_probes["requests"]["by_status_class"] == {"2xx": 1}
+    assert after_probes["unmatched_404_total"] == 3
+    assert all("/v1/models" not in route for route in after_probes["endpoints"])
+
+    matched_missing = client.get(f"{API}/recommendations/999999", headers=auth_headers)
+    assert matched_missing.status_code == 404
+    after_matched = client.get(f"{API}/metrics", headers=auth_headers).json()
+    assert after_matched["requests"]["total"] == 3  # first metrics + second metrics + matched 404
+    assert after_matched["requests"]["errors"] == 1
+    assert after_matched["requests"]["error_rate"] == pytest.approx(1 / 3, abs=1e-3)
+    assert after_matched["unmatched_404_total"] == 3
+    assert after_matched["endpoints"]["GET /api/v1/recommendations/{user_id}"]["errors"] == 1
+
+
+def test_feedback_endpoint_invalidates_cached_recommendations(client, auth_headers):
+    first = client.get(f"{API}/recommendations/1?k=5", headers=auth_headers)
+    assert first.status_code == 200
+    assert first.json()["cache_hit"] is False
+    cached = client.get(f"{API}/recommendations/1?k=5", headers=auth_headers)
+    assert cached.status_code == 200
+    assert cached.json()["cache_hit"] is True
+    top_item = cached.json()["recommendations"][0]["item_id"]
+
+    feedback = client.post(
+        f"{API}/feedback",
+        json={"user_id": 1, "item_id": top_item, "interaction_type": "dislike"},
+        headers=auth_headers,
+    )
+    assert feedback.status_code == 201
+    assert feedback.json()["cache_entries_invalidated"] >= 1
+
+    after = client.get(f"{API}/recommendations/1?k=5", headers=auth_headers)
+    assert after.status_code == 200
+    assert after.json()["cache_hit"] is False
+    assert top_item not in [item["item_id"] for item in after.json()["recommendations"]]
+
+    # The public compatibility alias also invalidates cached public recommendations.
+    compat = client.get("/recommend/2?limit=5")
+    assert compat.status_code == 200 and compat.json()["cache_hit"] is False
+    compat_cached = client.get("/recommend/2?limit=5")
+    assert compat_cached.json()["cache_hit"] is True
+    compat_feedback = client.post(
+        "/feedback",
+        json={"user_id": 2, "content_id": 1, "type": "dislike"},
+    )
+    assert compat_feedback.status_code == 201
+    assert compat_feedback.json()["cache_entries_invalidated"] >= 1
+    assert client.get("/recommend/2?limit=5").json()["cache_hit"] is False
+
+
+def test_users_directory_and_recommend_latency_budget(client, auth_headers):
+    # Warm imports and serializers once before timing the hot path.
+    warm_users = client.get(f"{API}/users?limit=200", headers=auth_headers)
+    assert warm_users.status_code == 200
+    assert len(warm_users.json()["users"]) == 40
+    warm_rec = client.get("/recommend/1?limit=5")
+    assert warm_rec.status_code == 200
+
+    user_latencies_ms: list[float] = []
+    for _ in range(5):
+        started = time.perf_counter()
+        response = client.get(f"{API}/users?limit=200", headers=auth_headers)
+        user_latencies_ms.append((time.perf_counter() - started) * 1000.0)
+        assert response.status_code == 200
+    recommend_latencies_ms: list[float] = []
+    for _ in range(5):
+        started = time.perf_counter()
+        response = client.get("/recommend/1?limit=5")
+        recommend_latencies_ms.append((time.perf_counter() - started) * 1000.0)
+        assert response.status_code == 200
+    uncached_started = time.perf_counter()
+    uncached = client.get("/recommend/1?limit=5&refresh=true")
+    uncached_ms = (time.perf_counter() - uncached_started) * 1000.0
+    assert uncached.status_code == 200 and uncached.json()["cache_hit"] is False
+
+    assert max(user_latencies_ms) < 200.0
+    assert sum(user_latencies_ms) / len(user_latencies_ms) < 100.0
+    assert max(recommend_latencies_ms) < 200.0
+    assert uncached_ms < 200.0
 
 
 def test_metrics_endpoint_tracks_requests_latency_cache_and_engine_stats(client, auth_headers):
@@ -836,11 +983,22 @@ def test_metrics_collector_reset_and_snapshot_extra():
     assert snapshot["endpoints"]["GET /a"]["count"] == 3
     assert snapshot["endpoints"]["GET /a"]["errors"] == 1
     assert snapshot["endpoints"]["POST /b"]["errors"] == 1
+    assert snapshot["unmatched_404_total"] == 0
+
+    collector.record(method="GET", route="/v1/models", status_code=404, duration_ms=2.0, unmatched=True)
+    after_probe = collector.snapshot()
+    assert after_probe["requests"]["total"] == 4
+    assert after_probe["requests"]["errors"] == 2
+    assert after_probe["latency_ms"]["count"] == 3
+    assert after_probe["unmatched_404_total"] == 1
+    assert "GET /v1/models" not in after_probe["endpoints"]
+
     collector.reset()
     empty = collector.snapshot()
     assert empty["requests"]["total"] == 0
     assert empty["latency_ms"]["count"] == 0
     assert empty["endpoints"] == {}
+    assert empty["unmatched_404_total"] == 0
 
 
 def test_observability_helpers():

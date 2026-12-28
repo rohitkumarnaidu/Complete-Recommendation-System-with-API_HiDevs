@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "a7c1d9e4-skillforge-recommender-2026",
     "name": "SkillForge Recommendation API",
-    "description": "Complete collection for the SkillForge recommendation system capstone.\n\nSet collection variables:\n- base_url: http://localhost:8000\n- api_key: dev-api-key (must match your API_KEY env var)\n\nPublic assignment-compatible endpoints (no key required): GET /health, GET /recommend/{user_id}, POST /feedback (accepts content_id/type/rating aliases), GET /metrics, plus the dashboard and OpenAPI docs. Protected /api/v1/* requests send the X-API-Key header.\n\nSuggested demo order: seed the database (`python scripts/seed_data.py --reset`), start the API (`uvicorn api.app:app --port 8000`), then run Health -> GET /recommend/1?limit=5 (compat) -> POST /feedback with content_id (compat) -> GET /metrics (compat) -> versioned recommendations, cold-start, KG and experiments.",
+    "description": "Complete collection for the SkillForge recommendation system capstone.\n\nSet collection variables:\n- base_url: http://localhost:8000\n- api_key: dev-api-key (must match your API_KEY env var)\n\nPublic assignment-compatible endpoints (no key required): GET /health, GET /recommend/{user_id}, POST /feedback (accepts content_id/type/rating aliases), GET /metrics, plus the dashboard and OpenAPI docs. Protected /api/v1/* requests send the X-API-Key header.\n\nSuggested demo order: seed the database (`python scripts/seed_data.py --reset`), start the API (`uvicorn api.app:app --port 8000`), then run Health -> GET /recommend/1?limit=5 (compat) -> POST /feedback with content_id (compat) -> GET /metrics (compat) -> versioned recommendations, cold-start, KG, experiments and offline evaluation.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -754,7 +754,7 @@
     },
     {
       "name": "Experiments & System",
-      "description": "A/B summaries, assignments, performance metrics and cache management.",
+      "description": "A/B summaries, offline evaluation, assignments, performance metrics and cache management.",
       "item": [
         {
           "name": "GET experiments summary",
@@ -804,6 +804,30 @@
               ]
             },
             "description": "Deterministic SHA-256 variant assignment for a user id."
+          }
+        },
+        {
+          "name": "GET offline evaluation",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{api_key}}"
+              }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/v1/evaluation",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "api",
+                "v1",
+                "evaluation"
+              ]
+            },
+            "description": "Cached offline Precision@5, Recall@5 and NDCG@5 from evaluation_metrics.json, with control, popularity-baseline and cold-start comparisons."
           }
         },
         {

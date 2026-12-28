@@ -10,7 +10,8 @@ request tracing, performance metrics, Docker packaging and an offline/online eva
 
 Everything lives at the repository root — there is no nested capstone directory. See
 [`SPEC.md`](SPEC.md) for the research → analysis → plan → spec record and full requirement
-traceability, and the generated [`evaluation_report.md`](evaluation_report.md) and
+traceability, and the generated [`evaluation_report.md`](evaluation_report.md),
+[`evaluation_metrics.json`](evaluation_metrics.json) and
 [`load_test_report.md`](load_test_report.md) for measured results.
 
 ---
@@ -47,24 +48,24 @@ traceability, and the generated [`evaluation_report.md`](evaluation_report.md) a
 |---|---|
 | SQLite database (6 tables) | `users`, `content`, `skills`, `user_skills`, `content_skills`, `interactions` via SQLAlchemy 2.x in `data/` |
 | Recommendation engine | `engine/orchestrator.py` wires similarity, candidate generation, hybrid scoring, MMR diversity and caching |
-| REST API (≥3 endpoints) | 14 protected `/api/v1/*` endpoints plus the 4 public assignment endpoints (`GET /recommend/{user_id}`, `POST /feedback`, `GET /health`, `GET /metrics`), dashboard and docs |
-| Cold-start handling | Anonymous popularity fallback, onboarding profile ranking (`strategy=cold_start_profile`), cold learners with zero interactions |
+| REST API (≥3 endpoints) | 14 protected `/api/v1/*` paths (15 operations) plus the 4 public assignment endpoints (`GET /recommend/{user_id}`, `POST /feedback`, `GET /health`, `GET /metrics`), dashboard and docs |
+| Cold-start handling | Anonymous popularity fallback, onboarding profile ranking (`strategy=cold_start_profile`), cold learners with zero interactions; learner responses expose `cold_start` |
 | Feedback recording | `POST /feedback` (public) and `POST /api/v1/feedback` accept canonical or assignment field names, persist events, update `user_skills` + `desired_skills` in real time and bust caches |
-| Unit tests ≥80% coverage | 55 tests; **99% line coverage** on core logic (`data/`, `engine/`, `api/`; 2,333 statements, 30 missed); `--cov-fail-under=80` passes |
-| Evaluation report | `evaluation_report.md` with Precision@5/10, Recall@5/10, NDCG@5/10, MAP, HitRate, Coverage, Diversity, Novelty, latency, cold-start, baselines and online A/B |
+| Unit tests ≥80% coverage | 60 tests; **99% line coverage** on core logic (`data/`, `engine/`, `api/`; 2,405 statements, 34 missed); `--cov-fail-under=80` passes |
+| Evaluation report & API | `evaluation_report.md` with Precision@5/10, Recall@5/10, NDCG@5/10, MAP, HitRate, Coverage, Diversity, Novelty, latency, cold-start, baselines and online A/B; committed `evaluation_metrics.json` served dynamically via `GET /api/v1/evaluation` |
 | Performance / load test | `scripts/load_test.py` simulates **10 concurrent users**; `load_test_report.md` latest run shows P95 **25.9 ms** (warm cache) and **128.0 ms** (cache bypass), both <200 ms with 0 errors |
 | Caching layer | Thread-safe in-memory TTL + LRU response cache (`engine/cache.py`) plus cached catalog snapshot/similarity with TTL and invalidation |
-| Request logging & tracing | Middleware assigns/propagates `X-Request-ID` and `X-Trace-ID`, adds `X-Process-Time-Ms`, emits structured JSON logs |
+| Request logging & tracing | Middleware assigns/propagates `X-Request-ID` and `X-Trace-ID`, adds `X-Process-Time-Ms` and `Server-Timing: app;dur=...`, emits structured JSON logs |
 | Error handling & validation | Pydantic v2 strict schemas, consistent `{"error": {...}}` envelopes, 400/401/404/405/409/422/500 mapping |
 | API key auth | `X-API-Key` header (or `Authorization: Bearer <key>`) with constant-time comparison; compatibility routes, health, dashboard and docs stay public |
 | Docker | Non-root `Dockerfile` with healthcheck and `docker-compose.yml` with persistent volume |
-| Performance metrics | `GET /metrics` (public) and `GET /api/v1/metrics`: request counts/error rate, latency percentiles, per-endpoint stats, cache and engine stats |
+| Performance metrics | `GET /metrics` (public) and `GET /api/v1/metrics`: request counts/error rate, latency percentiles, per-endpoint stats, cache and engine stats, timestamped snapshots and separate `unmatched_404_total` so route probes do not pollute API error rate |
 | Stretch: A/B testing | Deterministic SHA-256 assignment, legacy popularity control vs hybrid treatment, offline + online summaries |
 | Stretch: skill knowledge graph | Derived from prerequisites + content co-occurrence; APIs for graph, learning paths, related skills; used for recall/explanation |
 | Stretch: real-time personalization | Feedback immediately updates skill interest/proficiency, adds desired skills and invalidates user/similar caches + catalog snapshot |
 | Stretch: frontend workspace | Self-hosted editorial workspace at `/` (`api/static/`: HTML + CSS + ES modules, no build step or CDN) with Discover, Library, Skill map, Experiments and API console; light/dark themes, command palette, onboarding modal, learner switcher, resource drawer, toasts and responsive mobile layout |
 | Stretch: cloud deployment | Deployment notes for Render/Heroku/Fly/Railway and Docker hosts (see below) |
-| Deliverables | Code, `README.md`, `SPEC.md`, `evaluation_report.md`, `load_test_report.md`, `postman_collection.json`, `demo/` script + screenshots, ZIP artifact |
+| Deliverables | Code, `README.md`, `SPEC.md`, `evaluation_report.md`, `evaluation_metrics.json`, `load_test_report.md`, `postman_collection.json`, `demo/` script + screenshots, ZIP artifact |
 
 ---
 
@@ -341,9 +342,13 @@ curl -X POST http://localhost:8000/api/v1/recommendations \
 | **diversity_lambda** | 1.00 | 0.95 |
 
 Every feedback event stores the active `variant`. `GET /api/v1/experiments` returns the descriptive
-online summary (events, users, positive/negative rates, average signal) and the variant configs;
-`GET /api/v1/experiments/assignment/{user_id}` inspects a learner's assignment. Pass
-`"variant": "control" | "treatment"` on a recommendation request to force a variant for testing.
+online summary (events, users, positive/negative rates, average signal), variant configs and a
+`participation` breakdown (40 learners, 35 participating, 5 excluded because they have zero feedback
+events — the seeded cold-start learners); `GET /api/v1/experiments/assignment/{user_id}` inspects a
+learner's assignment. Pass `"variant": "control" | "treatment"` on a recommendation request to force
+a variant for testing. `GET /api/v1/evaluation` returns the cached offline Precision@5, Recall@5 and
+NDCG@5 summary (treatment vs control/popularity baseline/cold-start) from
+`evaluation_metrics.json`.
 
 ---
 
@@ -364,7 +369,10 @@ Example: `machine-learning` path → `python` → `statistics` → `machine-lear
 ## Evaluation Summary
 
 Generated by `python scripts/evaluate.py` on the seeded synthetic dataset. Full tables are in
-[`evaluation_report.md`](evaluation_report.md).
+[`evaluation_report.md`](evaluation_report.md); the deterministic raw summary is committed as
+[`evaluation_metrics.json`](evaluation_metrics.json) (regenerate with
+`python scripts/evaluate.py --json-output evaluation_metrics.json`) and served dynamically by
+`GET /api/v1/evaluation`, which also powers the offline evaluation cards on the Experiments page.
 
 Offline leave-one-out evaluation (35 warm users, one strongly positive held-out item per user, all
 events for that pair removed from training). **K=5 (assignment headline metrics):**
@@ -444,19 +452,20 @@ and full pipeline recomputation on bypass.
 │   └── similarity.py          # Cosine similarity, collaborative neighbours, similar items
 ├── scripts/
 │   ├── seed_data.py           # Deterministic dataset + catalog seeding (--reset, --seed, --db-url)
-│   ├── evaluate.py            # Offline evaluation + K=5/K=10 CLI → evaluation_report.md
+│   ├── evaluate.py            # Offline evaluation + K=5/K=10 CLI → evaluation_report.md / JSON
 │   └── load_test.py           # 10-concurrent-user load test → load_test_report.md
 ├── tests/
 │   ├── conftest.py            # In-memory seeded DB / engine / TestClient fixtures
 │   ├── test_data.py           # 12 database & repository tests
-│   ├── test_engine.py         # 19 engine/component tests
-│   └── test_api.py            # 24 API, compat, auth, validation, metrics, static-asset & factory tests
+│   ├── test_engine.py         # 20 engine/component tests
+│   └── test_api.py            # 28 API, compat, auth, validation, metrics, latency, static-asset & factory tests
 ├── demo/
 │   ├── DEMO_SCRIPT.md         # 2-minute walkthrough script
 │   ├── demo.sh                # Scripted curl demo against a running server
 │   └── screenshots/           # Workspace, API console & Swagger screenshots
 ├── SPEC.md                    # Research, analysis, plan, spec & traceability matrix
 ├── evaluation_report.md       # Generated evaluation report (K=5 and K=10)
+├── evaluation_metrics.json    # Deterministic raw evaluation metrics served by /api/v1/evaluation
 ├── load_test_report.md        # Generated 10-concurrent-user performance report
 ├── postman_collection.json    # Ready-to-import Postman collection (compat + versioned endpoints)
 ├── Dockerfile
@@ -493,13 +502,15 @@ Open:
 - ReDoc: <http://localhost:8000/redoc>
 - Health: <http://localhost:8000/health>
 
-The default API key is `dev-api-key`; override it with the `API_KEY` environment variable.
+The default API key is `dev-api-key`; override it with the `API_KEY` environment variable
+(`X_API_KEY` is also accepted as a fallback).
 
 Run the test suite, evaluation and load test:
 
 ```bash
 pytest --cov=data --cov=engine --cov=api --cov-report=term-missing
 python scripts/evaluate.py       # regenerates evaluation_report.md (K=5 + K=10)
+python scripts/evaluate.py --json-output evaluation_metrics.json  # refreshes API evaluation data
 python scripts/load_test.py      # 10 concurrent users → load_test_report.md
 ```
 
@@ -511,7 +522,7 @@ Copy `.env.example` to `.env` or export variables directly:
 
 | Variable | Default | Description |
 |---|---|---|
-| `API_KEY` | `dev-api-key` | Required in `X-API-Key` (or `Authorization: Bearer <key>`) for `/api/v1/*` |
+| `API_KEY` | `dev-api-key` | Required in `X-API-Key` (or `Authorization: Bearer <key>`) for `/api/v1/*`; `X_API_KEY` is used as a fallback when `API_KEY` is unset |
 | `DATABASE_URL` | `sqlite:///recommender.db` | SQLAlchemy URL; `postgres://` is normalized to `postgresql://` |
 | `AUTO_SEED` | `true` | Seed demo data on first startup when the database has zero users |
 | `LOG_LEVEL` | `INFO` | Application logger level |
@@ -553,16 +564,17 @@ curl http://localhost:8000/recommend/1?limit=5
 | POST | `/api/v1/recommendations` | Key | Recommendations for warm user, cold-start learner, or anonymous onboarding profile |
 | GET | `/api/v1/recommendations/{user_id}` | Key | Recommendations for an existing learner (`?k=1..50&variant=&refresh=`) |
 | POST | `/api/v1/feedback` | Key | Record interaction (canonical or alias fields), update profile in real time, invalidate caches |
-| POST | `/api/v1/users` | Key | Create a learner (onboarding skills, desired role/skills/categories) |
-| GET | `/api/v1/users` | Key | List learners (`?limit=1..200&offset=0`) |
+| POST | `/api/v1/users` | Key | Create a learner (onboarding skills, desired role/skills/categories); returns `cold_start: true` |
+| GET | `/api/v1/users` | Key | List learners (`?limit=1..200&offset=0`) with batched skill/event loading and `cold_start` flags |
 | GET | `/api/v1/users/{user_id}/profile` | Key | Learner profile, skill signals, interaction stats, assigned variant |
-| GET | `/api/v1/items` | Key | Browse catalog (`?category=&difficulty=&limit=&offset=`) |
+| GET | `/api/v1/items` | Key | Browse catalog (`?category=&difficulty=&limit=&offset=`) with aggregate `stats` (count, average duration, latest update) |
 | GET | `/api/v1/items/{item_id}/similar` | Key | Similar learning items (`?k=1..50&refresh=`) |
 | GET | `/api/v1/knowledge-graph` | Key | Skill graph nodes, weighted edges and stats |
 | GET | `/api/v1/skills/{skill_ref}/learning-path` | Key | Prerequisite path + related skills (slug or name) |
-| GET | `/api/v1/experiments` | Key | Online A/B summary by variant + variant weights |
+| GET | `/api/v1/experiments` | Key | Online A/B summary by variant, variant weights and learner `participation` (excluded learners + reasons) |
 | GET | `/api/v1/experiments/assignment/{user_id}` | Key | Deterministic variant assignment for a learner |
-| GET | `/api/v1/metrics` | Key | Request counts/error rate, latency percentiles, per-endpoint, cache & engine stats |
+| GET | `/api/v1/evaluation` | Key | Offline Precision@5, Recall@5, NDCG@5 and variant comparison from cached `evaluation_metrics.json` |
+| GET | `/api/v1/metrics` | Key | Request counts/error rate, latency percentiles, per-endpoint, cache & engine stats, `snapshot_at`, `unmatched_404_total` |
 | POST | `/api/v1/cache/clear` | Key | Flush the in-memory response cache and catalog snapshot |
 
 ### cURL Examples
@@ -618,9 +630,10 @@ curl -s -H "$KEY" "$BASE/api/v1/items/1/similar?k=4"
 curl -s -H "$KEY" "$BASE/api/v1/knowledge-graph"
 curl -s -H "$KEY" "$BASE/api/v1/skills/machine-learning/learning-path"
 
-# Experiments & metrics
+# Experiments, offline evaluation & metrics
 curl -s -H "$KEY" "$BASE/api/v1/experiments"
 curl -s -H "$KEY" "$BASE/api/v1/experiments/assignment/1"
+curl -s -H "$KEY" "$BASE/api/v1/evaluation"
 curl -s -H "$KEY" "$BASE/api/v1/metrics"
 curl -s -X POST -H "$KEY" "$BASE/api/v1/cache/clear"
 ```
@@ -698,9 +711,14 @@ All errors use one envelope, including the request ID for correlation:
 | 500 | `internal_server_error` | Unexpected exception (details logged, not leaked) |
 | 503 | `service_unavailable` | Database health check failure |
 
-Every response carries `X-Request-ID`, `X-Trace-ID` and `X-Process-Time-Ms`; callers may supply their
-own `X-Request-ID`/`X-Trace-ID`. Requests are logged as structured JSON (`event=http_request`) and
-aggregated by `GET /metrics` and `GET /api/v1/metrics`:
+Every response carries `X-Request-ID`, `X-Trace-ID`, `X-Process-Time-Ms` and
+`Server-Timing: app;dur=<ms>`; callers may supply their own `X-Request-ID`/`X-Trace-ID`. The
+dashboard displays **Server** time (from these headers) separately from browser **Round-trip** time in
+the sidebar and API console, so server work is distinguishable from loopback/browser queueing (the
+first page load opens ~10 parallel requests over HTTP/1.1, so connection scheduling and concurrent
+contention inflate wall-clock timing; single-request server time is 1–20 ms and warm direct fetches
+complete in ~3–20 ms). Requests are logged as structured
+JSON (`event=http_request`) and aggregated by `GET /metrics` and `GET /api/v1/metrics`:
 
 ```json
 {
@@ -708,9 +726,17 @@ aggregated by `GET /metrics` and `GET /api/v1/metrics`:
   "latency_ms": {"count": 12.0, "mean_ms": 3.2, "p50_ms": 1.8, "p95_ms": 9.4, "p99_ms": 12.1, "max_ms": 12.1},
   "endpoints": {"GET /api/v1/recommendations/{user_id}": {"count": 3, "errors": 0, "avg_ms": 4.1, "max_ms": 9.4}},
   "engine": {"recommendations_served": 3, "cached_responses": 1, "cache": {"hit_rate": 0.33}},
+  "unmatched_404_total": 16,
+  "snapshot_at": "2026-12-28T16:50:00.123456+00:00",
   "application": {"name": "SkillForge Recommendation API", "version": "1.0.0"}
 }
 ```
+
+Unmatched/unknown-route 404s (for example `/v1/models` probes) increment `unmatched_404_total` only
+and are excluded from `requests`, `errors`, `error_rate`, latency and endpoint stats; matched API
+404s (such as an unknown learner on `/api/v1/recommendations/{user_id}`) still count as API errors.
+`snapshot_at` lets the Experiments page show when operational metrics were last refreshed
+(auto-refresh every 15 s while visible).
 
 ---
 
@@ -726,10 +752,10 @@ learner in `localStorage`.
 | View | Route | What it does |
 |---|---|---|
 | **Discover** | `#/discover` | Greeting, learner context, top-pick feature card with category cover art, match score, reasons and composition bar; compact ranked shortlist with inline like/save/dismiss; learner profile rail and ranking-model weights |
-| **Library** | `#/library` | All 44 resources as cover cards with live search, category/difficulty filters and sorting; any card opens the resource drawer |
-| **Skill map** | `#/skills` | Interactive SVG knowledge graph (14 nodes, prerequisite + co-occurrence edges), prerequisite-only toggle, search highlighting, learning-path inspector and skill directory; deep links like `#/skills/machine-learning` |
-| **Experiments** | `#/experiments` | Control vs treatment cards, Wilson 95% confidence-interval chart, two-proportion z-test readout, variant weight comparison, interaction mix, assignment checker and operational metrics |
-| **API console** | `#/playground` | Grouped catalogue of 18 public and keyed endpoints, request builder (path/query params, JSON body), highlighted response viewer with status/latency/trace IDs, cURL/JavaScript/Python snippets, copy and replayable history |
+| **Library** | `#/library` | All 44 resources as cover cards with live search, category/difficulty filters and sorting; summary uses API-computed average duration, resource count and latest update date; any card opens the resource drawer |
+| **Skill map** | `#/skills` | Interactive SVG knowledge graph (14 nodes, prerequisite + co-occurrence edges), prerequisite-only toggle, search highlighting, learning-path inspector and skill directory; deep links like `#/skills/machine-learning`; full breadcrumb label without truncation |
+| **Experiments** | `#/experiments` | Offline Precision@5 / Recall@5 / NDCG@5 cards with control, baseline and lift; control vs treatment cards, Wilson 95% confidence-interval chart, two-proportion z-test readout, dynamic learner participation explanation (5 of 40 excluded for 0 feedback events), variant weight comparison, interaction mix, assignment checker and auto-refreshing timestamped operational metrics (with unmatched-404 exclusion note) |
+| **API console** | `#/playground` | Grouped catalogue of 19 public and keyed endpoints, request builder (path/query params, JSON body) with live preset/custom description updates, highlighted response viewer with server/round-trip/overhead timing and trace IDs, cURL/JavaScript/Python snippets, copy and replayable history |
 
 ### Interaction & UX details
 
@@ -786,8 +812,8 @@ pytest --cov=data --cov=engine --cov=api --cov-fail-under=80
 python scripts/load_test.py
 ```
 
-Current result: **55 passed**, **99% line coverage** across core logic (`data/`, `engine/`, `api/`;
-2,333 statements, 30 missed). Module breakdown: `data` 99–100%, `engine` 96–100%, `api` 98–100%.
+Current result: **60 passed**, **99% line coverage** across core logic (`data/`, `engine/`, `api/`;
+2,405 statements, 34 missed). Module breakdown: `data` 99–100%, `engine` 96–100%, `api` 98–100%.
 
 What is covered:
 
@@ -795,14 +821,20 @@ What is covered:
   `content_skills`, `content_id`/`type`/`rating`), deterministic seeding/idempotency, repository CRUD,
   unique/foreign-key constraints, rollback semantics, URL resolution, interaction weights.
 - **`tests/test_engine.py`** — cosine similarity/CF, knowledge graph traversal/cycles/export,
-  candidate recall channels, hybrid scorer/penalties/MMR, TTL-LRU cache, A/B assignment & summary,
-  evaluator metrics, warm/cold-start recommendations, cache/snapshot invalidation, feedback real-time
-  updates, similar items, onboarding, learning paths, empty catalog.
+  candidate recall channels, hybrid scorer/penalties/MMR, TTL-LRU cache, A/B assignment & summary
+  with learner participation breakdown, evaluator metrics, cached offline evaluation payload,
+  warm/cold-start recommendations, cache/snapshot invalidation, feedback real-time updates,
+  similar items, onboarding (`cold_start: true`), batched non-N+1 user listing, item stats,
+  learning paths, empty catalog.
 - **`tests/test_api.py`** — public endpoints, public assignment-compatible `/recommend/{user_id}`,
   `/feedback` with `content_id`/`type`/`rating` aliases and `/metrics`, API key/Bearer auth, tracing
-  headers, GET/POST recommendations, feedback, users, catalog, similar items, KG/path, experiments,
+  headers (`X-Process-Time-Ms`, `Server-Timing`), GET/POST recommendations, feedback cache
+  invalidation, users (including cold-start creation), catalog stats, similar items, KG/path,
+  experiments participation, offline evaluation endpoint, mock-route 404s excluded from API error
+  rate while matched 404s count, latency budgets for `/api/v1/users` and `/recommend/{user_id}`,
   metrics/cache, self-hosted dashboard static assets, consistent error envelopes,
-  400/401/404/405/409/422/500 handling, app factory/auto-seed/env config, observability helpers.
+  400/401/404/405/409/422/500 handling, OpenAPI wording (no hardcoded API key), app
+  factory/auto-seed/env config, observability helpers.
 
 Performance validation is separate from the unit suite: [`load_test_report.md`](load_test_report.md)
 and [`scripts/load_test.py`](scripts/load_test.py) cover 10 concurrent users on the public
@@ -820,8 +852,8 @@ and least-privilege `contents: read` permissions.
 |---|---|
 | **Tests (Python 3.12, 3.14)** | Installs `requirements.txt`, runs `pip check`, executes the full pytest suite with coverage on `data/`, `engine/`, `api/` and `--cov-fail-under=80`, and uploads `coverage.xml` as an artifact |
 | **Static checks** | Byte-compiles Python, runs `node --check` on every frontend ES module, validates `postman_collection.json`, `demo/demo.sh` and `docker compose config`, and asserts `index.html`/`app.css` load only bundled `/static` assets with all fonts present |
-| **Offline evaluation regression** | Runs `scripts/evaluate.py` deterministically (seed 42) and asserts treatment beats control and the popularity baseline on Precision/Recall/NDCG@5, treatment beats cold start at NDCG@5, and feedback removes the interacted item |
-| **Docker build & smoke test** | Builds the image with Buildx + GHA layer cache, validates `docker compose config`, boots the container, waits for `/health`, then checks dashboard HTML, static CSS/JS/favicon, `/docs`, `/openapi.json`, public `/recommend/1` and keyed `/api/v1/recommendations/1` |
+| **Offline evaluation regression** | Runs `scripts/evaluate.py` deterministically (seed 42), asserts treatment beats control and the popularity baseline on Precision/Recall/NDCG@5, treatment beats cold start at NDCG@5, feedback removes the interacted item, and verifies committed `evaluation_metrics.json` matches the fresh deterministic metrics |
+| **Docker build & smoke test** | Builds the image with Buildx + GHA layer cache, validates `docker compose config`, boots the container, waits for `/health`, then checks dashboard HTML, static CSS/JS/favicon, `/docs`, `/openapi.json`, public `/recommend/1`, keyed `/api/v1/recommendations/1`, keyed `/api/v1/evaluation` and `Server-Timing` headers |
 
 [`.github/dependabot.yml`](.github/dependabot.yml) opens grouped weekly update PRs for Python
 packages, GitHub Actions and the Docker base image. Every CI step maps to a local command in

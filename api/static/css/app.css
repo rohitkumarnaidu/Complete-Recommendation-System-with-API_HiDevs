@@ -310,13 +310,13 @@ kbd, .kbd {
   backdrop-filter: blur(14px);
   border-bottom: 1px solid var(--line);
 }
-.topbar-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.topbar-right { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.topbar-left { display: flex; align-items: center; gap: 10px; flex: 1 1 auto; min-width: 0; }
+.topbar-right { display: flex; align-items: center; gap: 8px; flex: 0 1 auto; min-width: 0; }
 .icon-btn.mobile-menu { display: none; }
 .crumbs { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12.5px; }
-.crumb-root { color: var(--faint); }
-.crumb-sep { color: var(--faint); }
-.crumb-current { color: var(--ink); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.crumb-root { flex: 0 0 auto; color: var(--faint); }
+.crumb-sep { flex: 0 0 auto; color: var(--faint); }
+.crumb-current { color: var(--ink); font-weight: 600; white-space: nowrap; }
 
 .search-trigger {
   display: flex; align-items: center; gap: 8px;
@@ -948,7 +948,8 @@ kbd, .kbd {
 .data-table td { padding: 9px 12px 9px 0; border-bottom: 1px solid var(--line); color: var(--ink-2); vertical-align: middle; }
 .data-table tr:last-child td { border-bottom: 0; }
 .data-table .num { text-align: right; padding-right: 0; padding-left: 12px; font-family: var(--font-mono); font-size: 10.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.data-table th.num { padding-right: 0; padding-left: 12px; font-family: var(--font-mono); }
+.data-table th.num { padding-right: 12px; padding-left: 12px; font-family: var(--font-mono); }
+.data-table th.num:last-child { padding-right: 0; }
 .weight-cell-name { display: inline-flex; align-items: center; gap: 7px; }
 .weight-row-bar { height: 4px; border-radius: 99px; background: var(--surface-3); overflow: hidden; min-width: 40px; }
 .weight-row-bar span { display: block; height: 100%; border-radius: 99px; }
@@ -969,6 +970,10 @@ kbd, .kbd {
 .metric-tile-label .icon { color: var(--faint); }
 .metric-tile-value { margin-top: 8px; font-family: var(--font-serif); font-size: 32px; line-height: 0.95; letter-spacing: -0.015em; color: var(--ink); font-variant-numeric: tabular-nums; }
 .metric-tile-sub { margin: 6px 0 0; font-size: 10.5px; color: var(--muted); line-height: 1.35; }
+.eval-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
+.eval-tile { display: flex; flex-direction: column; }
+.eval-compare { margin: auto 0 0; padding-top: 8px; font-family: var(--font-mono); font-size: 9px; color: var(--faint); line-height: 1.45; }
+.eval-compare b { color: var(--ink-2); font-weight: 500; }
 .method-badge {
   display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto;
   min-width: 40px; padding: 2px 5px; border-radius: 5px;
@@ -1321,6 +1326,7 @@ dialog.modal::backdrop { background: rgba(18, 19, 16, 0.52); backdrop-filter: bl
   .console-side .endpoint-scroll { max-height: 250px; }
   .endpoint-card { position: static; }
   .ops-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .eval-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .exp-meta-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .pick-feature { grid-template-columns: minmax(0, 1fr); }
   .feature-side { border-left: 0; border-top: 1px solid var(--line); }
@@ -1358,6 +1364,7 @@ dialog.modal::backdrop { background: rgba(18, 19, 16, 0.52); backdrop-filter: bl
   .topbar { padding: 0 12px; gap: 8px; }
   .topbar-right { gap: 4px; }
   .crumbs { font-size: 12px; }
+  .crumb-current { overflow: hidden; text-overflow: ellipsis; }
   .crumb-root, .crumb-sep { display: none; }
   .learner-switch { max-width: none; padding: 0 5px; gap: 5px; }
   .learner-switch-copy, .learner-switch-chevron { display: none; }
@@ -1421,6 +1428,7 @@ dialog.modal::backdrop { background: rgba(18, 19, 16, 0.52); backdrop-filter: bl
   .library-grid { grid-template-columns: minmax(0, 1fr); }
   .skill-index-grid { grid-template-columns: minmax(0, 1fr); }
   .ops-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .eval-grid { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .metric-tile { padding: 12px; }
   .metric-tile-value { font-size: 27px; }
   .exp-meta-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }

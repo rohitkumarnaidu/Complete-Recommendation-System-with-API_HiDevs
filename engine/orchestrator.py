@@ -31,6 +31,7 @@ from data.models import (
     Item,
     Skill,
     User,
+    UserSkill,
     interaction_weight,
     utcnow,
 )
@@ -120,6 +121,8 @@ class RecommendationEngine:
         self._snapshot_lock = threading.RLock()
         self._snapshot: CatalogSnapshot | None = None
         self._snapshot_expires_at = 0.0
+        self._evaluation_lock = threading.RLock()
+        self._evaluation_cache: dict[str, Any] | None = None
         self._stats_lock = threading.Lock()
         self._stats: dict[str, int] = {
             "recommendations_served": 0,
@@ -758,12 +761,27 @@ class RecommendationEngine:
                     interest=_clamp01(float(entry.get("interest", 0.6))),
                     source="onboarding",
                 )
-            result = self._serialize_user(repos, user)
+            result = self._serialize_user(
+                repos,
+                user,
+                skill_rows=repos.skills.get_user_skills(user.id),
+                interaction_count=0,
+            )
         self._inc("users_created")
         return result
 
-    def _serialize_user(self, repos: Repositories, user: User) -> dict[str, Any]:
-        rows = repos.skills.get_user_skills(user.id)
+    def _serialize_user(
+        self,
+        repos: Repositories,
+        user: User,
+        *,
+        skill_rows: Sequence[UserSkill] | None = None,
+        interaction_count: int,
+    ) -> dict[str, Any]:
+        rows = sorted(
+            skill_rows if skill_rows is not None else repos.skills.get_user_skills(user.id),
+            key=lambda row: row.skill_id,
+        )
         skills: list[dict[str, Any]] = []
         for row in rows:
             skill = row.skill or repos.skills.get(row.skill_id)
@@ -789,22 +807,37 @@ class RecommendationEngine:
             "skills": skills,
             "created_at": _iso(user.created_at),
             "updated_at": _iso(user.updated_at),
+            "cold_start": interaction_count == 0,
         }
 
     def list_users(self, *, limit: int = 100, offset: int = 0) -> dict[str, Any]:
         with self.db.read_session() as session:
             repos = Repositories(session)
-            users = repos.users.list(limit=limit, offset=offset)
+            users = repos.users.list(limit=limit, offset=offset, include_skills=True)
             total = repos.users.count()
-            items = [self._serialize_user(repos, user) for user in users]
+            event_counts = repos.interactions.user_event_counts()
+            items = [
+                self._serialize_user(
+                    repos,
+                    user,
+                    skill_rows=user.skills,
+                    interaction_count=event_counts.get(user.id, 0),
+                )
+                for user in users
+            ]
         return {"users": items, "total": total, "limit": limit, "offset": offset}
 
     def get_user_profile(self, user_id: int) -> dict[str, Any]:
         with self.db.read_session() as session:
             repos = Repositories(session)
             user = repos.users.require(user_id)
-            serialized = self._serialize_user(repos, user)
             events = repos.interactions.for_user(user_id)
+            serialized = self._serialize_user(
+                repos,
+                user,
+                skill_rows=repos.skills.get_user_skills(user_id),
+                interaction_count=len(events),
+            )
             type_counts: dict[str, int] = defaultdict(int)
             positive = negative = 0
             for event in events:
@@ -927,10 +960,78 @@ class RecommendationEngine:
                 "total": total,
                 "limit": limit,
                 "offset": offset,
+                "stats": repos.items.stats(),
             }
 
     def get_experiment_results(self) -> dict[str, Any]:
         with self.db.read_session() as session:
             repos = Repositories(session)
             events = repos.interactions.all()
-            return self.ab.summarize(events)
+            summary = self.ab.summarize(events)
+            total_users = repos.users.count()
+            users = repos.users.list(limit=total_users) if total_users else []
+            event_counts: dict[int, int] = defaultdict(int)
+            assigned_user_ids: set[int] = set()
+            for event in events:
+                event_counts[int(event.user_id)] += 1
+                if getattr(event, "variant", None) in self.ab.variants:
+                    assigned_user_ids.add(int(event.user_id))
+            excluded: list[dict[str, Any]] = []
+            excluded_reasons = {"no_feedback": 0, "unassigned_events": 0}
+            for user in users:
+                if user.id in assigned_user_ids:
+                    continue
+                if event_counts.get(user.id, 0) == 0:
+                    reason = "no_feedback"
+                    detail = "0 feedback events (cold-start)"
+                else:
+                    reason = "unassigned_events"
+                    detail = "Feedback exists but has no variant assignment"
+                excluded_reasons[reason] += 1
+                excluded.append(
+                    {
+                        "user_id": user.id,
+                        "name": user.name,
+                        "assigned_variant": self.ab.assign(user.id),
+                        "reason": reason,
+                        "detail": detail,
+                        "event_count": event_counts.get(user.id, 0),
+                    }
+                )
+            participating = len(assigned_user_ids)
+            summary["participation"] = {
+                "total_learners": total_users,
+                "participating_learners": participating,
+                "with_feedback": len(event_counts),
+                "excluded_learners": len(excluded),
+                "excluded_reasons": excluded_reasons,
+                "excluded": excluded,
+                "note": (
+                    f"{participating} of {total_users} learners have variant-assigned feedback; "
+                    f"{len(excluded)} are excluded from the online comparison."
+                ),
+            }
+            return summary
+
+    def get_offline_evaluation(self, *, seed: int = 42) -> dict[str, Any]:
+        """Return cached offline Precision/Recall/NDCG@5 metrics.
+
+        Generated JSON (``evaluation_metrics.json``) is preferred for instant
+        responses; a lock-protected, in-memory fallback evaluator runs once if
+        the artifact is missing or unreadable.
+        """
+        with self._evaluation_lock:
+            if self._evaluation_cache is not None:
+                return dict(self._evaluation_cache)
+            from scripts.evaluate import (  # imported lazily to avoid cycle
+                build_api_summary,
+                load_evaluation_metrics,
+                run_evaluation,
+            )
+
+            payload = load_evaluation_metrics()
+            if payload is None:
+                _, summary = run_evaluation(seed=seed)
+                payload = build_api_summary(summary, source="cached_offline_evaluator")
+            self._evaluation_cache = payload
+            return dict(payload)

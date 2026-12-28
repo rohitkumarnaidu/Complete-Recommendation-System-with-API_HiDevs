@@ -8,6 +8,7 @@ through ``DatabaseManager.session_scope``.
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
+from datetime import timezone
 from typing import Any
 
 from sqlalchemy import delete, func, select
@@ -49,8 +50,14 @@ class UserRepository:
         stmt = select(User).where(func.lower(User.email) == email.strip().lower())
         return self.session.scalars(stmt).first()
 
-    def list(self, *, limit: int = 100, offset: int = 0) -> list[User]:
+    def list(
+        self, *, limit: int = 100, offset: int = 0, include_skills: bool = False
+    ) -> list[User]:
         stmt = select(User).order_by(User.id).offset(offset).limit(limit)
+        if include_skills:
+            # Two batched IN queries (user_skills + skills) avoid per-user N+1
+            # loads when serialising a learner directory.
+            stmt = stmt.options(selectinload(User.skills).selectinload(UserSkill.skill))
         return list(self.session.scalars(stmt))
 
     def count(self) -> int:
@@ -227,6 +234,25 @@ class ItemRepository:
         stmt = select(Item.category).distinct().order_by(Item.category)
         return list(self.session.scalars(stmt))
 
+    def stats(self) -> dict[str, Any]:
+        """Aggregate catalogue statistics for the library summary."""
+        stmt = select(
+            func.count(Item.id),
+            func.avg(Item.duration_minutes),
+            func.max(Item.created_at),
+        ).where(Item.is_active.is_(True))
+        count, average_duration, latest_created = self.session.execute(stmt).one()
+        latest_updated_at = None
+        if latest_created is not None:
+            if latest_created.tzinfo is None:
+                latest_created = latest_created.replace(tzinfo=timezone.utc)
+            latest_updated_at = latest_created.isoformat()
+        return {
+            "count": int(count or 0),
+            "average_duration_minutes": round(float(average_duration or 0.0), 1),
+            "latest_updated_at": latest_updated_at,
+        }
+
     def add(self, item: Item) -> Item:
         self.session.add(item)
         self.session.flush()
@@ -330,6 +356,13 @@ class InteractionRepository:
 
     def count(self) -> int:
         return int(self.session.scalar(select(func.count()).select_from(Interaction)) or 0)
+
+    def user_event_counts(self) -> dict[int, int]:
+        """Return ``{user_id: event_count}`` in a single grouped query."""
+        stmt = select(Interaction.user_id, func.count(Interaction.id)).group_by(
+            Interaction.user_id
+        )
+        return {int(user_id): int(count) for user_id, count in self.session.execute(stmt)}
 
     def count_for_variant(self, variant: str) -> int:
         stmt = (

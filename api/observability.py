@@ -37,9 +37,25 @@ class MetricsCollector:
             lambda: {"count": 0, "errors": 0, "total_ms": 0.0, "max_ms": 0.0}
         )
         self._error_count = 0
+        self._unmatched_404_total = 0
 
-    def record(self, *, method: str, route: str, status_code: int, duration_ms: float) -> None:
+    def record(
+        self,
+        *,
+        method: str,
+        route: str,
+        status_code: int,
+        duration_ms: float,
+        unmatched: bool = False,
+    ) -> None:
         duration_ms = max(0.0, float(duration_ms))
+        if unmatched:
+            # Unknown-route 404 probes (e.g. /v1/models) are tracked apart from
+            # registered API traffic so they do not distort error rate/latency.
+            with self._lock:
+                if status_code == 404:
+                    self._unmatched_404_total += 1
+                return
         endpoint = f"{method.upper()} {route}"
         status_class = f"{status_code // 100}xx"
         with self._lock:
@@ -72,6 +88,7 @@ class MetricsCollector:
             self._methods.clear()
             self._endpoints.clear()
             self._error_count = 0
+            self._unmatched_404_total = 0
 
     def snapshot(self, *, extra: dict[str, Any] | None = None) -> dict[str, Any]:
         with self._lock:
@@ -90,6 +107,8 @@ class MetricsCollector:
             snapshot: dict[str, Any] = {
                 "uptime_seconds": round(uptime, 3),
                 "started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(self._started_wall)),
+                "snapshot_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "unmatched_404_total": self._unmatched_404_total,
                 "requests": {
                     "total": total,
                     "errors": self._error_count,
